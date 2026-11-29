@@ -299,6 +299,9 @@ def test_no_generic_clamp_names_a_node_gnd():
     ("SMAJ22CA", "SMAJ22CA"),
     ("SRV05-4A", "SRV05-4A"),
     ("H24VNT2B", "H24VNT2B"),
+    ("TPD4E02B04DQAR", "TPD4E02B04"),
+    ("ESD224DQAR", "ESD224"),
+    ("ESD8004MUTAG", "ESD8004"),
 ])
 def test_more_clamps_find_their_datasheet_entry(value, part):
     assert parts.lookup(value).part == part
