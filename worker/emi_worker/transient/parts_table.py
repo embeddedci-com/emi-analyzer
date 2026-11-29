@@ -8,7 +8,8 @@ The set is the parts found on the boards this analyzer was calibrated against. R
 2026-09-11; where the manufacturer's site refused the download, the manufacturer's own PDF was
 read from a distributor copy, and ``notes`` says so -- a newer revision may exist. TPD4E05U06,
 SMAJ22CA, ESD2CAN36, H24VNT2B and SRV05-4A were added on 2026-11-29, and TPD4E02B04, ESD224
-and ESD8004 the same day (low-clamping USB arrays);
+and ESD8004 the same day (low-clamping USB arrays); USBLC6-2SC6's notes were
+extended the same day from its datasheet's application section;
 the two Hongjiacheng parts from the manufacturer's PDFs as LCSC hosts them.
 
 Entry fields (all optional except topology and source):
@@ -41,8 +42,16 @@ TABLE: dict[str, dict] = {
         "v_c_points": [[1.0, 12.0, "8/20 µs, I/O to GND"], [5.0, 17.0, "8/20 µs, I/O to GND"]],
         "c_j_pf": 2.5,
         "v_f_points": [[0.01, 1.1]],
-        "notes": "st.com timed out; ST's Rev 5 PDF read from a distributor copy. Pins 1/6 and 3/4 "
-                 "are the same internal line (flow-through layout).",
+        "notes": "st.com timed out; ST's Rev 5 PDF read from a distributor copy (rechecked "
+                 "2026-11-29: the copies LCSC serves are still Rev 5). Pins 1/6 and 3/4 are the "
+                 "same internal line (flow-through layout, Figure 18). C I/O-GND 2.5 pF typ, 3.5 pF "
+                 "max at 1.65 V. Clamping is 8/20 us only; no TLP data. IEC 61000-4-2 15 kV contact "
+                 "in Table 1 (8 kV contact on page 1). VBUS (pin 5) goes to the 5 V supply with "
+                 "CBUS = 100 nF at the pin (Figures 14 and 18); unconnected, the rail TVS is not "
+                 "in the path to ground. Figure 17 gives ST's PSpice cell: Dlow GND->I/O (CJO 0.9p, "
+                 "RS 0.2), Dhigh I/O->VBUS (CJO 2.0p, RS 0.52), Dzener GND->VBUS (BV 7.3, CJO 40p, "
+                 "RS 0.84), all M 0.3333 VJ 0.6 TT 0.1u; L I/O 750p, R I/O 110m, L GND 550p, "
+                 "R GND 60m.",
     },
     "USBLC6-4SC6": {
         "manufacturer": "STMicroelectronics",
