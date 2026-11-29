@@ -13,6 +13,7 @@ clamp to the connector actually lowers what the pin sees.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import numpy as np
@@ -258,3 +259,68 @@ def test_decoupling_on_the_net_absorbs_a_discharge_at_a_supply_pin():
     peak_bare = abs(_simulate(bare)[0]["as_laid_out"]["v_pin_peak_v"])
     peak_decoupled = abs(_simulate(decoupled)[0]["as_laid_out"]["v_pin_peak_v"])
     assert peak_decoupled < peak_bare / 2
+
+
+# ---- IC pin models -----------------------------------------------------------------------------
+
+def _hv_line(with_clamp=True):
+    line = _line(clamp_stub_mm=1.0, with_clamp=with_clamp)
+    line.ic_pad = Pad(ref="U33", number="9", net="/DATA", layers=["F.Cu"], x=0, y=0, ring=[], value="INA226AIDGSR")
+    if with_clamp:
+        line.clamp_part = "SMAJ22CA"
+    return line
+
+
+def _circuit_text(pin):
+    zero = lines.Segment(length_mm=0.0, td_ps=0.0, z0_ohm=50.0)
+    c = netlist.Circuit(key="k0", trunk=zero, clamp_stub=None, ic_stub=zero, ground_nh=0.0, via_nh=1.0, pin=pin)
+    return "\n".join(netlist.circuit_lines(c, [(0.0, 0.0), (1e-9, 1.0)]))
+
+
+def test_a_pin_without_a_supply_diode_has_none_in_the_netlist():
+    pin = parts.pin_model("U33", "INA226", "9", 3.3)
+    text = _circuit_text(pin)
+    # One junction from ground that breaks down at the 40 V absolute maximum, and no supply.
+    assert "Dk0_pinh" not in text and "Vk0_spvds" not in text
+    assert "Dk0_pinl 0 k0_up2 k0_pz" in text and "BV=40" in text
+    held = _circuit_text(dataclasses.replace(pin, esd_structure=False))
+    assert f"Dk0_pinl 0 k0_up2 {parts.PIN_DIODE_MODEL}" in held and "BV=" not in held
+    can = _circuit_text(parts.pin_model("U10", "TCAN1044V", "7", 3.3))
+    assert "Dk0_pinl" not in can and "BV=58" in can and "Dk0_pinz" in can and "Dk0_pinw" in can
+    assert "Dk0_pinh" in _circuit_text(None)
+
+
+def _pin_run(line, value, number, level=4, polarities=(1, -1)):
+    pin = parts.pin_model("U1", value, number, 3.3)
+    clamp = simulate.resolve_clamp(line, {}, {}) if line.clamp_ref else None
+    out = simulate.simulate_line(line, clamp, simulate.reference_clamp(), level, list(polarities), classify_net, pin)
+    return {v["id"]: v for v in out["variants"]}
+
+
+def test_a_decoupled_high_voltage_input_behind_a_tvs_is_within_its_rating():
+    line = _hv_line()
+    line.net_c_nf = 100.0
+    laid = _pin_run(line, "INA226AIDGSR", "9")["as_laid_out"]
+    assert laid["pin_status"] in ("below_abs_max", "within_rating")
+    assert laid["q_ratio"] < 1.0
+    assert {"v_margin_v", "v_pin_conducting_max_v", "q_pin_uc", "i_ratio"} <= set(laid)
+
+
+def test_an_unprotected_high_voltage_input_is_beyond_its_rating():
+    laid = _pin_run(_hv_line(with_clamp=False), "INA226AIDGSR", "9", polarities=(1,))["as_laid_out"]
+    assert laid["pin_status"] == "beyond_rating"
+    assert laid["v_margin_v"] < 0 and laid["ns_beyond_abs_max"] > 0 and laid["q_ratio"] > 1.0
+    # Held by nothing, the pin sees about the generator's open-circuit voltage...
+    assert laid["v_pin_max_v"] > 1000
+    # ...while with its structure conducting, the pin sits near its rating.
+    assert laid["v_pin_conducting_max_v"] < 100
+
+
+def test_a_can_pin_rated_for_8_kv_contact_is_within_it_at_8_kv():
+    laid = _pin_run(_hv_line(with_clamp=False), "TCAN1044VDRBRQ1", "7")["as_laid_out"]
+    assert laid["pin_status"] == "within_rating" and "8 kV" in laid["rating_basis"]
+
+
+def test_a_generic_pin_has_margins_but_no_verdict():
+    laid = _pin_run(_hv_line(with_clamp=False), "MYSTERY-IC", "9")["as_laid_out"]
+    assert laid["pin_status"] == "unrated" and "v_margin_v" in laid and "q_ratio" not in laid

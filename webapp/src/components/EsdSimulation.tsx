@@ -25,7 +25,8 @@ import {
   defaultPinMap, guessSubckt, parseSubckts, sortPadNumbers, type SubcktHeader,
 } from '../lib/spiceHeader'
 import type {
-  ClampModelKind, TransientDoc, TransientLine, TransientModelRef, TransientParams, TransientVariant,
+  ClampModelKind, TransientDoc, TransientLine, TransientModelRef, TransientParams, TransientPinStatus,
+  TransientVariant,
 } from '../lib/transientTypes'
 import { RunProgress } from './RunProgress'
 import { TransientChart } from './TransientChart'
@@ -86,6 +87,17 @@ function measured(v: TransientVariant | undefined): { volts?: number; where: 'pi
   if (v.v_pin_peak_v !== undefined) return { volts: v.v_pin_peak_v, where: 'pin' }
   if (v.v_clamp_peak_v !== undefined) return { volts: v.v_clamp_peak_v, where: 'clamp' }
   return { volts: v.v_connector_peak_v, where: 'connector' }
+}
+
+const PIN_STATUS: Record<TransientPinStatus, { label: string; color: string }> = {
+  below_abs_max: { label: 'within abs max', color: 'green' },
+  within_rating: { label: 'within rating', color: 'yellow' },
+  beyond_rating: { label: 'beyond rating', color: 'red' },
+  unrated: { label: 'generic pin', color: 'gray' },
+}
+
+function fmtRange(lo: number | null, hi: number | null): string {
+  return `${lo ?? '…'} to ${hi ?? '…'} V`
 }
 
 function lineKey(l: TransientLine) {
@@ -274,6 +286,13 @@ function ResultView({
         ))}
       </Accordion>
 
+      {(result.not_simulated ?? []).length > 0 && (
+        <Text size="xs" c="dimmed">
+          Not simulated (a cable cannot reach them):{' '}
+          {result.not_simulated!.map((n) => `${n.connector.ref}.${n.connector.pad} ${n.net}`).join(', ')}
+        </Text>
+      )}
+
       {(result.notes.length > 0 || result.assumptions.length > 0) && (
         <Accordion variant="contained" chevronPosition="left">
           <Accordion.Item value="assumptions">
@@ -306,6 +325,8 @@ function LineItem({
   const better = variants.find((v) => v.id === 'clamp_at_connector' || v.id === 'reference_clamp')
   const peak = measured(laid)
   const g = line.geometry
+  const pm = line.ic?.pin_model ?? null
+  const hasMargin = variants.some((v) => v.v_margin_v !== undefined)
 
   const comparison = (() => {
     if (!laid?.v_pin_peak_v || better?.v_pin_peak_v === undefined) return null
@@ -339,6 +360,10 @@ function LineItem({
             <Badge color="red" variant="light" style={{ flex: 'none' }}>failed</Badge>
           ) : laid?.unclamped ? (
             <Badge color="red" variant="light" style={{ flex: 'none' }}>unclamped</Badge>
+          ) : laid?.pin_status && laid.pin_status !== 'unrated' ? (
+            <Badge color={PIN_STATUS[laid.pin_status].color} variant="light" style={{ flex: 'none' }}>
+              {PIN_STATUS[laid.pin_status].label}
+            </Badge>
           ) : (
             <Badge color="gray" variant="light" style={{ flex: 'none' }}>{fmtV(peak.volts)}</Badge>
           )}
@@ -373,6 +398,7 @@ function LineItem({
                   <Table.Th />
                   <Table.Th ta="right">Pin</Table.Th>
                   <Table.Th ta="right">Into pin</Table.Th>
+                  {hasMargin && <Table.Th ta="right">Margin</Table.Th>}
                   <Table.Th ta="right">Clamp</Table.Th>
                 </Table.Tr>
               </Table.Thead>
@@ -384,6 +410,11 @@ function LineItem({
                     <Table.Td ta="right" ff="monospace">
                       {v.i_pin_peak_a !== undefined ? `${Math.abs(v.i_pin_peak_a).toFixed(2)} A` : '—'}
                     </Table.Td>
+                    {hasMargin && (
+                      <Table.Td ta="right" ff="monospace" c={v.v_margin_v !== undefined && v.v_margin_v < 0 ? 'red' : undefined}>
+                        {fmtV(v.v_margin_v)}
+                      </Table.Td>
+                    )}
                     <Table.Td ta="right" ff="monospace">
                       {v.i_clamp_peak_a !== undefined ? `${Math.abs(v.i_clamp_peak_a).toFixed(1)} A` : '—'}
                     </Table.Td>
@@ -391,6 +422,19 @@ function LineItem({
                 ))}
               </Table.Tbody>
             </Table>
+
+            {pm && (
+              <Group gap={6} wrap="nowrap" align="flex-start">
+                <Badge size="xs" variant="light" color={pm.known ? 'blue' : 'gray'} style={{ flex: 'none' }}>
+                  {pm.known ? 'datasheet pin' : 'generic pin'}
+                </Badge>
+                <Text size="xs" c="dimmed">
+                  {line.ic!.ref} {pm.part} {pm.pin} · {pm.kind} · abs max {fmtRange(pm.abs_min_v, pm.abs_max_v)}
+                  {pm.hbm_v ? ` · HBM ${pm.hbm_v} V` : ''}
+                  {laid?.q_ratio !== undefined && ` · charge ${laid.q_ratio.toFixed(2)}× HBM`}
+                </Text>
+              </Group>
+            )}
 
             {line.clamp && (
               <Group gap={6} wrap="nowrap" align="flex-start">

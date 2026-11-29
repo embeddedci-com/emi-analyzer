@@ -6,7 +6,9 @@ does not state is absent, and the model built from the entry says what it assume
 
 The set is the parts found on the boards this analyzer was calibrated against. Read on
 2026-09-11; where the manufacturer's site refused the download, the manufacturer's own PDF was
-read from a distributor copy, and ``notes`` says so -- a newer revision may exist.
+read from a distributor copy, and ``notes`` says so -- a newer revision may exist. TPD4E05U06,
+SMAJ22CA, ESD2CAN36, H24VNT2B and SRV05-4A were added on 2026-11-29;
+the two Hongjiacheng parts from the manufacturer's PDFs as LCSC hosts them.
 
 Entry fields (all optional except topology and source):
 
@@ -141,6 +143,70 @@ TABLE: dict[str, dict] = {
         "v_c_points": [[9.3, 21.5, "10/1000 µs, both directions"]],
         "notes": "A Littelfuse datasheet listing the CA part could not be retrieved; Diotec's is used, "
                  "and its SMF13A row matches Littelfuse's SMF13A exactly.",
+    },
+    "SMAJ22CA": {
+        "manufacturer": "Littelfuse",
+        "datasheet": "https://www.littelfuse.com/products/tvs-diodes/surface-mount/smaj",
+        "revision": "SMAJ Series, revised 02/22/22",
+        "topology": "tvs-bi",
+        "pins": {"1": "io:1", "2": "gnd"},
+        "v_br_v": 25.65, "v_br_basis": "midpoint of 24.4 V min and 26.9 V max", "i_t_ma": 1.0,
+        "v_c_points": [[11.3, 35.5, "10/1000 µs rating basis, both polarities"]],
+        "notes": "Same row as SMAJ22A (the datasheet's uni and bidirectional parts share it) and the "
+                 "same caveats as SMAJ5.0A.",
+    },
+    "TPD4E05U06": {
+        "manufacturer": "Texas Instruments",
+        "datasheet": "https://www.ti.com/lit/ds/symlink/tpd4e05u06.pdf",
+        "revision": "SLVSBO7O, revised August 2024",
+        "topology": "tvs-uni",
+        "pins": {"1": "io:1", "2": "io:2", "3": "gnd", "4": "io:3", "5": "io:4", "8": "gnd"},
+        "v_br_v": 7.5, "v_br_basis": "midpoint of 6.5 V min and 8.5 V max", "i_t_ma": 1.0,
+        "v_c_points": [[1.0, 10.0, "TLP, I/O to GND"], [5.0, 14.0, "TLP, I/O to GND"]],
+        "c_j_pf": 0.5,
+        "notes": "DQA package pin numbers: D1+ 1, D1- 2, D2+ 4, D2- 5, GND 3 and 8; pins 6, 7, 9, 10 are "
+                 "NC, for straight-through routing. Each I/O is a unidirectional diode to GND: GND to "
+                 "I/O 3 V at 1 A, 7 V at 5 A (TLP). R_DYN 0.8 ohm typ. Clamping is on the TLP basis, "
+                 "not 8/20 µs. IEC 61000-4-2 12 kV contact.",
+    },
+    "ESD2CAN36": {
+        "manufacturer": "Texas Instruments",
+        "datasheet": "https://www.ti.com/lit/ds/symlink/esd2can36-q1.pdf",
+        "revision": "SLVSH16B, revised June 2025",
+        "topology": "tvs-bi",
+        "pins": {"1": "io:1", "2": "io:2", "3": "gnd"},
+        "v_br_v": 40.0, "v_br_basis": "typical (37.8 V min, 44.2 V max) at 10 mA", "i_t_ma": 10.0,
+        "v_c_points": [[1.0, 43.0, "8/20 µs, IO to GND"], [4.3, 61.0, "8/20 µs, IO to GND"],
+                       [16.0, 63.0, "TLP, IO to GND or GND to IO"]],
+        "c_j_pf": 2.8,
+        "notes": "A snapback device: the breakdown voltage is before it latches into snapback, which "
+                 "the generic model does not reproduce, so it reads high at mid currents. R_DYN 0.49 "
+                 "ohm (TLP). Both IO pins clamp to GND symmetrically. IEC 61000-4-2 25 kV contact.",
+    },
+    "H24VNT2B": {
+        "manufacturer": "Zhuhai Hongjiacheng",
+        "datasheet": "https://www.lcsc.com/product-detail/C20615827.html",
+        "revision": "Rev:2.0",
+        "topology": "tvs-bi",
+        "pins": {"1": "io:1", "2": "io:2", "3": "gnd"},
+        "v_br_v": 28.35, "v_br_basis": "midpoint of 26.7 V min and 30 V max", "i_t_ma": 1.0,
+        "v_c_points": [[1.0, 35.0, "8/20 µs"], [7.0, 55.0, "8/20 µs"]],
+        "c_j_pf": 36.0,
+        "notes": "Dual bidirectional, pins 1 and 2 to common pin 3. V_RWM 24 V, I_PP 7 A (8/20 µs). "
+                 "IEC 61000-4-2 30 kV contact and air. C_J 36 pF max at 0 V, used as is.",
+    },
+    "SRV05-4A": {
+        "manufacturer": "Zhuhai Hongjiacheng",
+        "datasheet": "https://www.lcsc.com/product-detail/C20615829.html",
+        "revision": "Rev:2.1",
+        "topology": "steering-array",
+        "pins": {"1": "io:1", "2": "gnd", "3": "io:2", "4": "io:3", "5": "rail", "6": "io:4"},
+        "v_br_v": 6.0, "v_br_basis": "min (no typ or max given), rail TVS pin 5 to pin 2", "i_t_ma": 1.0,
+        "v_c_points": [[4.0, 15.0, "8/20 µs"]],
+        "c_j_pf": 1.0,
+        "v_f_points": [[0.01, 1.0]],
+        "notes": "Pinout as Semtech's SRV05-4. I_PP 4 A (8/20 µs); IEC 61000-4-2 15 kV contact and "
+                 "air; C_J 1.0 pF typ I/O to GND; V_F 1.0 V max at 10 mA.",
     },
     "BAT54S": {
         "manufacturer": "Nexperia",

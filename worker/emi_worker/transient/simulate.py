@@ -7,6 +7,7 @@ the connector. The difference between them is the result; the absolute volts are
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from dataclasses import dataclass, field
 
@@ -19,7 +20,8 @@ from .netlist import GENERATOR_OHM, Circuit, ClampInstance, build
 
 log = logging.getLogger(__name__)
 
-FORMAT_VERSION = 1
+#: 2: IC pin models with ratings (ic.pin_model, v_margin_v ...), not_simulated.
+FORMAT_VERSION = 2
 END_S = 60e-9  # the standard measures to 60 ns after the 10 % crossing
 OUTPUT_STEP_S = 5e-12
 MAX_STEP_S = 2e-12
@@ -106,15 +108,21 @@ def _reference_instance(reference: ResolvedClamp) -> ClampInstance:
                          roles=["nc" if pin == "rail" else pin for pin in reference.pins])
 
 
+def resolve_pin(line: ExposedLine, overrides: dict | None = None) -> parts.PinModel | None:
+    if line.ic_pad is None:
+        return None
+    return parts.pin_model(line.ic_pad.ref, line.ic_pad.value, line.ic_pad.number, line.ic_supply_v, overrides)
+
+
 def _circuits(line: ExposedLine, clamp: ResolvedClamp | None, reference: ResolvedClamp, kind_of,
-              polarities: list[int]) -> list[tuple[str, Circuit]]:
+              polarities: list[int], pin: parts.PinModel | None = None) -> list[tuple[str, Circuit]]:
     tree = line.tree
     has_ic = line.ic_pad is not None
     through = line.through_pad is not None
     base = dict(via_nh=line.via_nh, lead=line.lead,
                 series_ohm=line.series_resistor[1] if line.series_resistor else None,
                 has_ic=has_ic, supply_v=line.ic_supply_v, ic_from_through=through,
-                net_c_nf=line.net_c_nf)
+                net_c_nf=line.net_c_nf, pin=pin)
     variants: list[tuple[str, dict]] = []
 
     if clamp is not None:
@@ -158,7 +166,83 @@ def _grid() -> np.ndarray:
     return np.concatenate([dense, coarse])
 
 
-def _metrics(result: ngspice.Waveforms, circuit: Circuit, source_peak_a: float) -> dict:
+def _time_beyond(t: np.ndarray, beyond: np.ndarray) -> float:
+    """Total time, in ns, that a condition holds on the output grid."""
+    if len(t) < 2:
+        return 0.0
+    dt = np.diff(t)
+    return float(np.sum(dt[beyond[:-1] & beyond[1:]])) * 1e9
+
+
+#: A pin within this of its absolute maximum has not reached it: the clamp model's own knee.
+MARGIN_TOLERANCE_V = 0.05
+
+PIN_STATUS = {
+    "below_abs_max": "stays within its absolute maximum ratings",
+    "within_rating": "exceeds its absolute maximum; its ESD structure takes no more than its rating proves",
+    "beyond_rating": "exceeds its absolute maximum, and its ESD structure takes more than its rating proves",
+    "unrated": "no datasheet ratings for this pin",
+}
+
+
+def _limits(v: np.ndarray, t: np.ndarray, pin: parts.PinModel) -> tuple[float | None, float]:
+    """(margin to the nearer absolute maximum, negative when past it; ns spent past it)."""
+    margins, over = [], np.zeros(len(t), dtype=bool)
+    if pin.abs_max_v is not None:
+        margins.append(pin.abs_max_v - float(v.max()))
+        over |= v > pin.abs_max_v + MARGIN_TOLERANCE_V
+    if pin.abs_min_v is not None:
+        margins.append(float(v.min()) - pin.abs_min_v)
+        over |= v < pin.abs_min_v - MARGIN_TOLERANCE_V
+    return (min(margins) if margins else None), _time_beyond(t, over)
+
+
+def _margin(vp: np.ndarray, ip: np.ndarray, t: np.ndarray, pin: parts.PinModel, kv: float,
+            v_open: np.ndarray | None = None) -> dict:
+    """How close the pin came to its absolute maximum ratings, and what its ESD structure took.
+
+    A pin whose ESD structure is not published is simulated twice. With the structure not
+    conducting (``v_open``), the pin shows the voltage the board's own protection holds it to:
+    within the absolute maximum, the structure never conducts and the pin is fine whatever it
+    is. With the structure conducting from the absolute maximum (``vp``, ``ip``), the pin takes
+    the most current it could. A pin rated for system-level discharge (a CAN bus pin's IEC
+    rating) is within it at any level up to that rating. Otherwise what it is proven to survive
+    is the HBM test, and the charge through the pin is compared with the HBM charge, 100 pF x
+    V_HBM. The peak current is compared with the HBM peak (V_HBM / 1.5 kOhm) for reference only:
+    a contact discharge's first peak rises in under a nanosecond, far faster than HBM, so a peak
+    ratio over 1 is common on pins that survive.
+    """
+    held = v_open if v_open is not None else vp
+    out: dict = {"v_pin_max_v": round(float(held.max()), 2), "v_pin_min_v": round(float(held.min()), 2)}
+    if v_open is not None:
+        out["v_pin_conducting_max_v"] = round(float(vp.max()), 2)
+        out["v_pin_conducting_min_v"] = round(float(vp.min()), 2)
+    margin, beyond_ns = _limits(held, t, pin)
+    if margin is not None:
+        out["v_margin_v"] = round(margin, 2)
+        out["ns_beyond_abs_max"] = round(beyond_ns, 2)
+    charge_uc = float(_integrate(np.abs(ip), t)) * 1e6
+    out["q_pin_uc"] = round(charge_uc, 4)
+    if pin.i_rating_a:
+        out["i_ratio"] = round(float(np.abs(ip).max()) / pin.i_rating_a, 3)
+        out["q_ratio"] = round(charge_uc / (parts.HBM_CHARGE_PF * 1e-6 * pin.hbm_v), 3)
+    if not pin.known or margin is None:
+        out["pin_status"] = "unrated"
+    elif margin >= -MARGIN_TOLERANCE_V:
+        out["pin_status"] = "below_abs_max"
+    elif pin.iec_contact_kv:
+        out["pin_status"] = "within_rating" if kv <= pin.iec_contact_kv else "beyond_rating"
+        out["rating_basis"] = f"rated for {pin.iec_contact_kv:g} kV contact discharge"
+    elif pin.hbm_v:
+        out["pin_status"] = "within_rating" if out["q_ratio"] <= 1.0 else "beyond_rating"
+        out["rating_basis"] = f"charge against HBM {pin.hbm_v:g} V (100 pF)"
+    else:
+        out["pin_status"] = "unrated"
+    return out
+
+
+def _metrics(result: ngspice.Waveforms, circuit: Circuit, source_peak_a: float, kv: float = 0.0,
+             open_twin: Circuit | None = None) -> dict:
     v = circuit.vectors()
     t = result.time
     out: dict = {}
@@ -172,6 +256,9 @@ def _metrics(result: ngspice.Waveforms, circuit: Circuit, source_peak_a: float) 
         out["v_pin_peak_v"] = round(signed_peak("v_pin"), 2)
         out["i_pin_peak_a"] = round(signed_peak("i_pin"), 3)
         out["e_pin_uj"] = round(abs(float(_integrate(vp * ip, t))) * 1e6, 3)
+        if circuit.pin is not None:
+            v_open = result[open_twin.vectors()["v_pin"]] if open_twin is not None else None
+            out.update(_margin(vp, ip, t, circuit.pin, kv, v_open))
     if "v_clamp" in v:
         out["v_clamp_peak_v"] = round(signed_peak("v_clamp"), 2)
         out["i_clamp_peak_a"] = round(signed_peak("i_clamp"), 3)
@@ -186,10 +273,12 @@ def _metrics(result: ngspice.Waveforms, circuit: Circuit, source_peak_a: float) 
 
 
 def simulate_line(line: ExposedLine, clamp: ResolvedClamp | None, reference: ResolvedClamp, level: int,
-                  polarities: list[int], kind_of) -> dict:
+                  polarities: list[int], kind_of, pin: parts.PinModel | None = None) -> dict:
     spec = waveforms.CONTACT_LEVELS[level]
     samples = waveforms.esd_samples(spec.kv, end_s=END_S)
-    circuits = _circuits(line, clamp, reference, kind_of, polarities)
+    if pin is None:
+        pin = resolve_pin(line)
+    circuits = _circuits(line, clamp, reference, kind_of, polarities, pin)
     definitions = []
     if clamp is not None:
         definitions.append(clamp.definition)
@@ -197,17 +286,46 @@ def simulate_line(line: ExposedLine, clamp: ResolvedClamp | None, reference: Res
     if uses_reference and (clamp is None or clamp.subckt != reference.subckt):
         definitions.append(reference.definition)
 
-    netlist = build([c for _, c in circuits], definitions, samples, END_S, OUTPUT_STEP_S, MAX_STEP_S,
-                    title=f"{line.net} at {line.connector}")
-    result = ngspice.run(netlist, expect_end_s=END_S)
+    # A pin whose ESD structure is unpublished gets a twin of every circuit with the structure
+    # not conducting: the voltage the board's protection alone holds the pin to.
+    twins: dict[str, Circuit] = {}
+    if pin is not None and not pin.supply_diode:
+        held = dataclasses.replace(pin, esd_structure=False)
+        twins = {c.key: dataclasses.replace(c, key=f"{c.key}o", pin=held) for _, c in circuits}
+
+    def run(with_twins: dict[str, Circuit]) -> ngspice.Waveforms:
+        text = build([c for _, c in circuits] + list(with_twins.values()), definitions, samples, END_S,
+                     OUTPUT_STEP_S, MAX_STEP_S, title=f"{line.net} at {line.connector}")
+        return ngspice.run(text, expect_end_s=END_S)
+
+    fallback_note = None
+    try:
+        result = run(twins)
+    except ngspice.SimulationError:
+        if not twins:
+            raise
+        # The twin is a pin with almost nothing on it, the stiffest circuit in the deck; when it
+        # alone stops the run, the conducting circuits still say what the pin takes.
+        twins = {}
+        result = run(twins)
+        fallback_note = ("the run with the pin's ESD structure not conducting did not converge, so the "
+                         "margin is from the conducting run and reads no worse than about the abs max")
 
     grid = _grid()
     by_variant: dict[str, list[tuple[Circuit, dict]]] = {}
     for variant, circuit in circuits:
-        by_variant.setdefault(variant, []).append((circuit, _metrics(result, circuit, spec.peak_a)))
+        by_variant.setdefault(variant, []).append(
+            (circuit, _metrics(result, circuit, spec.peak_a, spec.kv, twins.get(circuit.key))))
 
     def severity(item) -> float:
         _, m = item
+        if m.get("pin_status", "unrated") != "unrated":
+            # The worst polarity is the one that comes closest to the pin's own rating: a pin
+            # rated -0.3 to 40 V is closer to its limit at -5 V than at +20 V. Past the rating,
+            # what the ESD structure takes decides.
+            if m["v_margin_v"] >= 0:
+                return -m["v_margin_v"] - 1e3
+            return m.get("q_ratio", 0.0) + (1e3 if m["pin_status"] == "beyond_rating" else 0.0)
         return abs(m.get("v_pin_peak_v", m.get("v_clamp_peak_v", m["v_connector_peak_v"])))
 
     variants_out = []
@@ -222,7 +340,10 @@ def simulate_line(line: ExposedLine, clamp: ResolvedClamp | None, reference: Res
             entry["i_clamp"] = [round(float(x), 4) for x in np.interp(grid, result.time, result[vecs["i_clamp"]])]
         variants_out.append(entry)
 
-    return {"variants": variants_out, "t_ns": [round(float(x) * 1e9, 4) for x in grid]}
+    out = {"variants": variants_out, "t_ns": [round(float(x) * 1e9, 4) for x in grid]}
+    if fallback_note:
+        out["pin_note"] = fallback_note
+    return out
 
 
 def reference_clamp() -> ResolvedClamp:
@@ -234,7 +355,8 @@ def reference_clamp() -> ResolvedClamp:
 
 
 def simulate(lines: list[ExposedLine], level: int, polarities: list[int], vendor: dict[str, VendorModel],
-             transform, kind_of, progress=None, check_stop=None) -> dict:
+             transform, kind_of, progress=None, check_stop=None, pin_overrides: dict | None = None,
+             not_simulated: list[dict] | None = None) -> dict:
     spec = waveforms.CONTACT_LEVELS[level]
     defined: dict[str, ResolvedClamp] = {}
     reference = reference_clamp()
@@ -246,6 +368,7 @@ def simulate(lines: list[ExposedLine], level: int, polarities: list[int], vendor
         if progress:
             progress(i, len(lines), line)
         clamp = resolve_clamp(line, vendor, defined) if line.clamp_ref else None
+        pin = resolve_pin(line, pin_overrides)
         x, y = transform.pt(line.connector_pad.x, line.connector_pad.y)
         entry = {
             "net": line.net,
@@ -259,7 +382,9 @@ def simulate(lines: list[ExposedLine], level: int, polarities: list[int], vendor
                 "ref": line.series_resistor[0], "ohm": line.series_resistor[1]},
             "through": None if line.through_pad is None else {"ref": line.through_pad.ref, "pad": line.through_pad.number},
             "ic": None if line.ic_pad is None else {"ref": line.ic_pad.ref, "pad": line.ic_pad.number,
-                                                     "supply": line.ic_supply_net, "supply_v": line.ic_supply_v},
+                                                     "part": line.ic_pad.value,
+                                                     "supply": line.ic_supply_net, "supply_v": line.ic_supply_v,
+                                                     "pin_model": pin.as_dict() if pin else None},
             "geometry": {
                 "routed": line.tree.routed,
                 "trunk": line.tree.trunk.as_dict(),
@@ -274,7 +399,11 @@ def simulate(lines: list[ExposedLine], level: int, polarities: list[int], vendor
             "notes": list(line.notes),
         }
         try:
-            entry.update(simulate_line(line, clamp, reference, level, polarities, kind_of))
+            sim = simulate_line(line, clamp, reference, level, polarities, kind_of, pin)
+            note = sim.pop("pin_note", None)
+            if note:
+                entry["notes"].append(note)
+            entry.update(sim)
         except ngspice.SimulationError as exc:
             log.warning("simulation of %s failed: %s", line.net, exc)
             entry["error"] = str(exc)
@@ -290,5 +419,6 @@ def simulate(lines: list[ExposedLine], level: int, polarities: list[int], vendor
         "source_check": waveforms.conformance(level),
         "reference_clamp": {"part": reference.part, "model": reference.kind, "assumptions": reference.assumptions},
         "lines": out_lines,
+        "not_simulated": list(not_simulated or []),
         "models": [vm.as_dict() for vm in vendor.values()],
     }

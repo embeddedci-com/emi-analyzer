@@ -31,6 +31,7 @@ from collections import Counter, defaultdict
 from typing import Iterator
 
 from ..kicad.geometry import point_segment_distance, ring_area
+from ..transient.parts import clamp_pin_roles, isolated_pad
 from .decoupling import CAP_RE, IC_RE
 from .model import Finding, RuleContext, classify_net
 from .planes import severity
@@ -205,7 +206,15 @@ class _Parts:
                 # Counting it there reported a +5V header pin as protected by a BAT54S 17 mm
                 # away. Only a part with nothing but supply and ground on it clamps the supply.
                 signals = [p for p in lines if _kind(p.net) == "signal"]
-                for p in signals or lines:
+                chosen = signals or lines
+                # A part in the datasheet table says which pins are lines and which is a rail.
+                # A TPD4E05U06 channel used on a 3.3 V supply clamps that supply; the rule above
+                # would skip it because the part also clamps signals.
+                roles = clamp_pin_roles(pads[0].value)
+                if roles:
+                    io = [p for p in lines if roles.get(p.number, "").startswith("io")]
+                    chosen = io or [p for p in chosen if roles.get(p.number) != "rail"]
+                for p in chosen:
                     self.clamps[p.net].append((ref, p, gnd))
 
             if len(pads) != 2 or not all(p.net for p in pads) or pads[0].net == pads[1].net:
@@ -241,6 +250,13 @@ class _Parts:
                 continue  # only the connector itself is on this net: nothing to protect
             out[p.net] = p
         return out
+
+    def isolated(self, pad) -> str | None:
+        """Why a cable cannot reach this connector pad (integrated magnetics, a jack's LEDs)."""
+        return isolated_pad(pad.value, pad.number)
+
+    def clamp_refs(self) -> set[str]:
+        return {ref for entries in self.clamps.values() for ref, _, _ in entries}
 
     def behind(self, table: dict, net: str) -> list[tuple[str, str]]:
         """(series part, net beyond it) one hop away, stopping at supply rails.
@@ -306,6 +322,8 @@ def check_esd_protection(ctx: RuleContext) -> Iterator[Finding]:
         for net, cpad in sorted(parts.lines_leaving(pads).items()):
             if _kind(net) == "power" and not _power_entry(net):
                 continue  # a rail passing through, such as a transformer center tap
+            if parts.isolated(cpad):
+                continue  # the chip side of integrated magnetics: the cable is not wired to it
             clamps = parts.clamps.get(net, [])
             if not clamps:
                 if any(parts.clamps.get(other) for _, other in parts.behind(parts.series_r, net)):

@@ -76,6 +76,8 @@ class Circuit:
     #: Capacitance to ground on the line at the IC -- decoupling on a supply, a filter on a signal.
     net_c_nf: float = 0.0
     polarity: int = 1
+    #: The IC pin's structure; None is the generic CMOS input.
+    pin: parts.PinModel | None = None
 
     def vectors(self) -> dict[str, str]:
         k = self.key
@@ -144,6 +146,38 @@ def _supply(out: list[str], key: str, tag: str, node: str, volts: float) -> None
     ]
 
 
+def _esd_structure(k: str, pin: parts.PinModel) -> list[str]:
+    """A pin with no diode to its supply: an on-die clamp to ground at its absolute maximum.
+
+    The real structure's trigger voltage is not published. The absolute maximum is the earliest
+    it could conduct, so the current here is an upper bound on what the structure must take, and
+    the pin voltage a lower bound. A pin with a junction from ground (rated to -0.3 V) is one
+    diode that conducts forward below ground and breaks down at the maximum; a pin rated far
+    below ground (a CAN bus pin) is two junctions back to back, one breaking down each way.
+    """
+    hi, lo = pin.abs_max_v, pin.abs_min_v
+    model = f"{k}_pz"
+    lines = []
+    if not pin.esd_structure:
+        return [f"D{k}_pinl 0 {k}_up2 {parts.PIN_DIODE_MODEL}"] if pin.gnd_diode else []
+    if pin.gnd_diode:
+        if hi is None:
+            return [f"D{k}_pinl 0 {k}_up2 {parts.PIN_DIODE_MODEL}"]
+        return [f".model {model} D(IS=1e-14 N=1.05 RS=0.5 CJO=1p BV={hi:.6g} IBV=1m)",
+                f"D{k}_pinl 0 {k}_up2 {model}"]
+    if hi is None or lo is None:
+        return lines
+    lines += [
+        f".model {model}h D(IS=1e-14 N=1.05 RS=0.25 CJO=1p BV={hi:.6g} IBV=1m)",
+        f".model {model}l D(IS=1e-14 N=1.05 RS=0.25 CJO=1p BV={abs(lo):.6g} IBV=1m)",
+        f"D{k}_pinz {k}_pm {k}_up2 {model}h",
+        f"D{k}_pinw {k}_pm 0 {model}l",
+        f"C{k}_pinm {k}_pm 0 {PIN_INTERNAL_PF:g}p",
+        f"R{k}_pinm {k}_pm 0 1e9",
+    ]
+    return lines
+
+
 def circuit_lines(c: Circuit, samples: list[tuple[float, float]]) -> list[str]:
     k = c.key
     out = [f"* circuit {k}"]
@@ -194,15 +228,21 @@ def circuit_lines(c: Circuit, samples: list[tuple[float, float]]) -> list[str]:
         if c.ic_from_through and c.clamp is not None:
             start = through if "through" in c.clamp.roles else f"{k}_d"
         _line(out, k, "is", start, f"{k}_u", c.ic_stub, c.via_nh)
+        pin = c.pin or parts.PinModel()
         out += [
             f"V{k}_pin {k}_u {k}_up 0",
-            f"R{k}_pin {k}_up {k}_up2 {parts.PIN_R_OHM:g}",
-            f"C{k}_pin {k}_u 0 {parts.PIN_C_PF:g}p",
+            f"R{k}_pin {k}_up {k}_up2 {max(pin.r_ohm, 1e-3):g}",
+            f"C{k}_pin {k}_u 0 {max(pin.c_pf, 0.01):g}p",
             f"C{k}_pini {k}_up2 0 {PIN_INTERNAL_PF:g}p",
-            f"D{k}_pinh {k}_up2 {k}_vdd {parts.PIN_DIODE_MODEL}",
-            f"D{k}_pinl 0 {k}_up2 {parts.PIN_DIODE_MODEL}",
+            f"R{k}_pinr {k}_up2 0 1e9",
         ]
-        _supply(out, k, "vd", f"{k}_vdd", c.supply_v)
+        if pin.supply_diode:
+            out.append(f"D{k}_pinh {k}_up2 {k}_vdd {parts.PIN_DIODE_MODEL}")
+            _supply(out, k, "vd", f"{k}_vdd", c.supply_v)
+            if pin.gnd_diode:
+                out.append(f"D{k}_pinl 0 {k}_up2 {parts.PIN_DIODE_MODEL}")
+        else:
+            out += _esd_structure(k, pin)
 
     if c.net_c_nf > 0:
         at = f"{k}_u" if c.has_ic else branch

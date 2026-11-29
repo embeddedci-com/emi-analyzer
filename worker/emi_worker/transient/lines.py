@@ -257,16 +257,20 @@ def _supply(parts, ic_ref: str) -> tuple[str, float]:
     return (supplies[0] if supplies else ""), DEFAULT_SUPPLY_V
 
 
-def exposed_lines(ctx: RuleContext, edge_mm: float = 5.0, only: set[str] | None = None) -> tuple[list[ExposedLine], list[str]]:
+def exposed_lines(ctx: RuleContext, edge_mm: float = 5.0, only: set[str] | None = None,
+                  skipped: list[dict] | None = None) -> tuple[list[ExposedLine], list[str]]:
     """Every line the esd-protection check looks at, with the geometry to simulate it.
 
-    Returns the lines and any notes about how their geometry was estimated.
+    Returns the lines and any notes about how their geometry was estimated. Connector pads a
+    cable cannot reach (the chip side of integrated magnetics) are not lines; when ``skipped``
+    is given, each is added to it with the reason.
     """
     parts = emc._parts(ctx)
     el = _Electrics(ctx)
     drills = [v.drill_mm for v in ctx.model.vias if v.drill_mm > 0]
     via_nh = via_inductance_nh(ctx.model.thickness_mm / 2.0, statistics.median(drills) if drills else DEFAULT_DRILL_MM)
     stitches = parts.ground_stitches()
+    clamp_refs = parts.clamp_refs()
     out: list[ExposedLine] = []
 
     for ref, pads in sorted(parts.connectors.items()):
@@ -276,6 +280,11 @@ def exposed_lines(ctx: RuleContext, edge_mm: float = 5.0, only: set[str] | None 
             if emc._kind(net) == "power" and not emc._power_entry(net):
                 continue
             if only and net not in only:
+                continue
+            why = parts.isolated(cpad)
+            if why:
+                if skipped is not None:
+                    skipped.append({"net": net, "connector": {"ref": ref, "pad": cpad.number}, "reason": why})
                 continue
             line = ExposedLine(net=net, connector=ref, connector_pad=cpad, clamp_net=net, via_nh=via_nh)
             root = cpad
@@ -309,14 +318,16 @@ def exposed_lines(ctx: RuleContext, edge_mm: float = 5.0, only: set[str] | None 
                     line.clamp_rail_v = next((v for v in rails if v is not None), DEFAULT_SUPPLY_V)
 
             line.ic_net = line.clamp_net
-            ics = [q for q in parts.by_net[line.clamp_net] if IC_RE.match(q.ref) and q.ref != line.clamp_ref]
+            # Any clamp is excluded, not just this line's: a TPD4E05U06 is a U too, and on a supply
+            # it was taken for the IC.
+            ics = [q for q in parts.by_net[line.clamp_net] if IC_RE.match(q.ref) and q.ref not in clamp_refs]
             if ics:
                 line.ic_pad = _nearest(el, line.clamp_net, root, ics)
             elif line.clamp_pad is not None:
                 spec = partlib.lookup(line.clamp_part)
                 partner_number = spec.feedthrough.get(line.clamp_pad.number) if spec else None
                 partner = next((p for p in line.clamp_pads if partner_number and p.number == partner_number and p.net), None)
-                beyond = [q for q in parts.by_net[partner.net] if IC_RE.match(q.ref) and q.ref != line.clamp_ref] if partner else []
+                beyond = [q for q in parts.by_net[partner.net] if IC_RE.match(q.ref) and q.ref not in clamp_refs] if partner else []
                 if beyond:
                     line.through_pad, line.ic_net = partner, partner.net
                     line.ic_pad = _nearest(el, partner.net, partner, beyond)

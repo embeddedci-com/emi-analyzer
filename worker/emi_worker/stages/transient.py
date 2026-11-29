@@ -34,9 +34,13 @@ ASSUMPTIONS = [
     f"The discharge is the {waveforms.STANDARD} Table 3 contact-discharge current in parallel "
     f"with the generator's 330 Ω discharge resistor, so a clamped line takes almost all of it and "
     f"a high-impedance one sees about the charge voltage. Air discharge is not simulated.",
-    "IC pins are modeled generically (5 pF, 1 Ω, a diode to each rail, the supply as 100 nF "
-    "behind 5 nH with 100 pF on-die) because an IC's internal protection is not published. "
-    "Absolute voltages are estimates; compare the variants of a line with each other.",
+    "IC pins in the datasheet pin table get the structure their datasheet describes (a 40 V "
+    "input has no diode to its supply, a CAN bus pin none to either rail) and are compared with "
+    "their absolute maximum ratings, and their peak current with the HBM rating's current "
+    "(V_HBM / 1.5 kΩ). On-die ESD structures are not published, so above its rating such a pin "
+    "takes no current in the model: read the voltage margin. Every other pin is a generic CMOS "
+    "input (5 pF, 1 Ω, a diode to each rail, the supply as 100 nF behind 5 nH with 100 pF "
+    "on-die), and each line says which model its pin got. Absolute voltages are estimates.",
     "Capacitors to ground on the IC's net are lumped at the IC pin with 1 nH each of mounting "
     "inductance; on a supply that is the decoupling, which is what absorbs a discharge there.",
     "Ground and planes are ideal: no ground bounce across the board, no coupling onto "
@@ -44,8 +48,25 @@ ASSUMPTIONS = [
     "Traces are lossless transmission lines with delay and impedance from the stackup; vias "
     "use L = 0.2·h·(ln(4h/d)+1) nH with h half the board thickness.",
     "A metal connector shell is where a contact discharge is applied in a test; injecting at a "
-    "pin, as here, is the worst case.",
+    "pin, as here, is the worst case. Pads a cable cannot reach (the chip side of an RJ45 jack's "
+    "integrated magnetics, its LEDs) are listed as not simulated.",
 ]
+
+
+def _pin_overrides(ctx: StageContext) -> dict[str, dict]:
+    """Run setting ``pin_models``: {"U3" or "INA226": {"kind": "hv-input", "abs_max_v": 40, ...}}."""
+    raw = ctx.params.get("pin_models") or {}
+    if not isinstance(raw, dict):
+        raise StageError("pin_models must map a reference or part value to a pin model")
+    out: dict[str, dict] = {}
+    for key, entry in raw.items():
+        if not isinstance(entry, dict):
+            raise StageError(f"pin_models[{key!r}] must be an object")
+        kind = str(entry.get("kind", "hv-input"))
+        if kind not in tparts.PIN_KINDS:
+            raise StageError(f"pin_models[{key!r}]: kind must be one of {', '.join(tparts.PIN_KINDS)}")
+        out[str(key)] = entry
+    return out
 
 
 def _params(ctx: StageContext) -> tuple[int, list[int], set[str] | None, list[dict]]:
@@ -67,6 +88,7 @@ def run_transient(ctx: StageContext) -> StageResult:
     if not ngspice.available():
         raise StageError("this worker has no ngspice, so it cannot run a transient simulation")
     level, polarities, only, model_entries = _params(ctx)
+    pin_overrides = _pin_overrides(ctx)
 
     ctx.progress("fetch", 3, "fetching the board")
     info = ctx.client.run_input(ctx.token)
@@ -111,7 +133,8 @@ def run_transient(ctx: StageContext) -> StageResult:
         settings=cfg, electrics=electrics, topology=topology.build(model),
     )
     edge = cfg.param("esd-protection", "edge_mm")
-    found, notes = tlines.exposed_lines(rctx, 5.0 if edge is None else float(edge), only)
+    not_simulated: list[dict] = []
+    found, notes = tlines.exposed_lines(rctx, 5.0 if edge is None else float(edge), only, not_simulated)
     notes = list(notes) + list(electrics.notes)
 
     hidden = [line.net for line in found if cfg.suppressed("esd-protection", line.net)]
@@ -133,7 +156,8 @@ def run_transient(ctx: StageContext) -> StageResult:
         ctx.progress("simulate", 30 + 65 * i / max(n, 1), f"{line.net} at {line.connector} ({i + 1} of {n})")
 
     result = tsim.simulate(found, level, polarities, vendor, rctx.transform, classify_net,
-                           progress=progress, check_stop=ctx.check_stop)
+                           progress=progress, check_stop=ctx.check_stop, pin_overrides=pin_overrides,
+                           not_simulated=not_simulated)
     result["assumptions"] = ASSUMPTIONS
     result["notes"] = notes
     if not found:
