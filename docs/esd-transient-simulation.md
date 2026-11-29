@@ -245,6 +245,8 @@ This is the largest uncertainty, and the reason §8 exists.
 - **Results:** peak current into the pin's diodes and the energy dissipated there, not a pass or
   fail.
 
+Superseded for parts in the pin table: see §11.3.
+
 **Phase 2: IBIS models.**
 - **Inputs:** `C_comp` and the `[GND Clamp]` / `[POWER Clamp]` tables.
 - **Limitation:** IBIS tables stop near the rails, so any current at ESD levels is extrapolated,
@@ -436,22 +438,64 @@ ngspice runs sandboxed: a fresh temporary directory that is also HOME, so the on
 it reads is ours (which sets PSpice compatibility); batch mode, stdin closed, an emptied
 environment, a wall-clock timeout, and CPU, file-size and memory limits.
 
-### 11.3 The datasheet table
+### 11.3 IC pins from datasheets (2026-11-29)
+
+The generic CMOS pin put a diode to 3.3 V on every pin, so a 40 V current-sense input, a
++-58 V CAN bus pin and a 5.5 V-tolerant USB switch all took amps through a diode they do not
+have, and even well-clamped lines read 4-6 A into the IC at 8 kV. `transient/pins_table.py` now
+gives, per part and package pin, the structure its datasheet describes and its absolute
+maximum ratings, HBM rating and, where stated, capacitance and a system-level rating:
+
+| Kind | Diode to supply | Diode from ground | Example |
+|---|---|---|---|
+| `cmos` | yes | yes | the generic fallback |
+| `hv-input` | no | yes (rated to about -0.3 V) | INA226 IN+, IN-, VBUS |
+| `bus` | no | no (rated far below ground) | TCAN1044 CANH, CANL |
+| `switch` | no | yes | TS3USB221 D+/D- |
+| `power` | no | per rating | TPS2116 VIN/VOUT, TPS25947 IN/OUT |
+
+Unknown parts, and pins of a known part the table does not list, stay generic, and the line's
+`ic.pin_model` says so. A run can add its own entries with the `pin_models` parameter, keyed by
+reference or part value: `{"LM5050": {"kind": "hv-input", "abs_max_v": 75, "pins": ["3"]}}`.
+
+A pin with no supply diode has an on-die ESD structure no datasheet publishes. It is bracketed
+by simulating every circuit twice: with the structure not conducting, which gives the voltage
+the board's own protection holds the pin to, and with a clamp to ground from the absolute
+maximum, the earliest it could conduct, which gives the most current and charge it could take.
+Each variant then reports:
+
+- `v_margin_v`: distance to the nearer absolute maximum, negative when past it, and
+  `ns_beyond_abs_max`, from the non-conducting run;
+- `q_pin_uc` and `q_ratio`: charge through the pin against the HBM charge (100 pF x V_HBM);
+  `i_ratio`: peak current against the HBM peak (V_HBM / 1.5 kOhm), for reference only, since a
+  contact discharge's first peak is far faster than HBM;
+- `pin_status`: `below_abs_max` (the structure never conducts), `within_rating` (it conducts,
+  with no more charge than HBM proves, or the pin has a system-level rating at this level, as
+  TCAN1044's bus pins do at 8 kV), `beyond_rating`, or `unrated` (a generic pin).
+
+`format_version` is 2. Two recognition fixes came with it: a clamp in the datasheet table
+registers the nets on its I/O pins whatever their kind, so a TPD4E05U06 channel on a 3.3 V
+supply clamps that supply, and no clamp is ever taken for the line's IC. Pads a cable cannot
+reach (`pins_table.CONNECTORS`: the chip side of an RJ45 jack's integrated magnetics, its
+LEDs) are not lines; the result lists them under `not_simulated`, and the esd-protection check
+skips them too.
+
+### 11.4 The datasheet table
 
 Read on 2026-09-11. Several manufacturer sites refused the download, so their own PDFs were read
 from distributor copies, and newer revisions may exist. SMAJ, SMBJ and SMF clamping voltages are
 on the 10/1000 µs basis, not 8/20 µs. SMF13CA uses Diotec's datasheet, whose SMF13A row matches
 Littelfuse's exactly. Each entry in `parts_table.py` records its source and caveats.
 
-### 11.4 On real boards
+### 11.5 On real boards
 
 On the four calibration boards (58 exposed lines in all) simulation took 0.5–0.75 s a line in the
 worker image on one laptop core; the 22-line board took 14 s.
 
-### 11.5 Where it lives
+### 11.6 Where it lives
 
 - Worker: `emi_worker/transient/` (`waveforms`, `lines`, `parts`, `parts_table`, `netlist`,
-  `ngspice`, `spice_model`, `models`, `simulate`) and `stages/transient.py`. A worker advertises
+  `ngspice`, `spice_model`, `models`, `simulate`, `pins_table`) and `stages/transient.py`. A worker advertises
   the `transient` kind only when `ngspice` resolves; the worker image installs it in the base
   stage, so an image built without a solver has it too.
 - Server: `emi/transient.go` (params, model-key checks), the `transient` run kind in `types.go`,

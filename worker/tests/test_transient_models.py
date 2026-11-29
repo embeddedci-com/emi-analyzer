@@ -291,3 +291,121 @@ def test_no_generic_clamp_names_a_node_gnd():
         text, pins = parts.clamp_subckt(spec, parts.safe_name(topology))
         assert "gnd" in pins
         assert not re.search(r"\bgnd\b", text, re.I), topology
+
+
+@pytest.mark.parametrize("value, part", [
+    ("TPD4E05U06DQAR", "TPD4E05U06"),
+    ("ESD2CAN36DBZRQ1", "ESD2CAN36"),
+    ("SMAJ22CA", "SMAJ22CA"),
+    ("SRV05-4A", "SRV05-4A"),
+    ("H24VNT2B", "H24VNT2B"),
+])
+def test_more_clamps_find_their_datasheet_entry(value, part):
+    assert parts.lookup(value).part == part
+
+
+# ---- IC pins ---------------------------------------------------------------------------------
+
+from emi_worker.transient import pins_table  # noqa: E402
+
+
+@pytest.mark.parametrize("part", sorted(pins_table.PINS))
+def test_every_pin_entry_says_where_its_numbers_came_from(part):
+    entry = pins_table.PINS[part]
+    assert entry["datasheet"].startswith("https://") and entry["revision"] and entry["package"]
+    for group in entry["groups"]:
+        assert group["kind"] in parts.PIN_KINDS
+        assert group["abs_min_v"] < 0 < group["abs_max_v"]
+        assert group["pins"] and group["notes"]
+
+
+def test_a_current_sense_input_has_no_diode_to_its_supply():
+    pin = parts.pin_model("U33", "INA226AIDGSR", "9", 3.3)
+    assert (pin.kind, pin.pin, pin.known) == ("hv-input", "IN-", True)
+    assert not pin.supply_diode and pin.gnd_diode
+    assert (pin.abs_min_v, pin.abs_max_v, pin.hbm_v) == (-0.3, 40.0, 2500)
+    assert "SBOS547C" in pin.source
+    assert any("capacitance is not stated" in a for a in pin.assumptions)
+
+
+def test_a_can_bus_pin_has_no_diode_to_either_rail():
+    pin = parts.pin_model("U10", "TCAN1044VDRBRQ1", "7", 3.3)
+    assert (pin.kind, pin.pin) == ("bus", "CANH")
+    assert not pin.supply_diode and not pin.gnd_diode
+    assert (pin.abs_min_v, pin.abs_max_v, pin.c_pf, pin.hbm_v) == (-58.0, 58.0, 20.0, 10000)
+    assert math.isclose(pin.i_rating_a, 10000 / 1500)
+
+
+def test_a_usb_switch_is_tolerant_above_its_supply():
+    pin = parts.pin_model("U64", "TS3USB221ARSER", "2", 3.3)
+    assert pin.kind == "switch" and not pin.supply_diode and pin.gnd_diode
+    assert pin.abs_max_v == 7.0 and pin.c_pf == 6.0
+
+
+def test_a_part_rated_far_below_ground_gets_no_ground_diode():
+    assert not parts.pin_model("U27", "TPS259470ARPWR", "5", 5.0).gnd_diode  # IN: -15 V
+    assert parts.pin_model("U27", "TPS259470ARPWR", "6", 5.0).gnd_diode  # OUT: -0.3 V
+
+
+def test_an_unknown_part_falls_back_to_the_generic_pin_and_says_so():
+    pin = parts.pin_model("U5", "STM32H563ZGT6", "25", 3.3)
+    assert pin.kind == "cmos" and pin.supply_diode and pin.gnd_diode and not pin.known
+    assert pin.abs_max_v == 3.6
+    assert any("not in the IC pin table" in a for a in pin.assumptions)
+    other = parts.pin_model("U33", "INA226AIDGSR", "4", 3.3)  # SDA: in the part, not in the table
+    assert other.kind == "cmos" and any("pin 4 of INA226" in a for a in other.assumptions)
+
+
+def test_a_run_setting_says_high_voltage_input_for_a_part_the_table_lacks():
+    overrides = {"LM5050": {"kind": "hv-input", "abs_max_v": 75, "abs_min_v": -0.3, "pins": ["3"]},
+                 "U9": {"kind": "bus", "abs_max_v": 40, "abs_min_v": -40}}
+    pin = parts.pin_model("U2", "LM5050MK-1", "3", 3.3, overrides)
+    assert pin.kind == "hv-input" and pin.abs_max_v == 75 and pin.known and "run setting" in pin.source
+    assert parts.pin_model("U2", "LM5050MK-1", "4", 3.3, overrides).kind == "cmos"  # not in pins
+    # A reference wins over the table.
+    assert parts.pin_model("U9", "INA226", "9", 3.3, overrides).kind == "bus"
+    with pytest.raises(ValueError):
+        parts.pin_model("U2", "X", "1", 3.3, {"U2": {"kind": "magic"}})
+
+
+def test_the_chip_side_of_integrated_magnetics_is_not_cable_reachable():
+    assert "chip side" in parts.isolated_pad("HR911105A_C12074", "1")
+    assert "LED" in parts.isolated_pad("HR911105A", "10")
+    assert parts.isolated_pad("HR911105A", "8") is None  # chassis
+    assert parts.isolated_pad("USB-A", "1") is None
+
+
+def _supply_clamp_board():
+    """J1 carries +3V3_DUT and /NRST; one TPD4E05U06 channel clamps each, U5 is the IC."""
+    m = BoardModel()
+    m.thickness_mm = 1.6
+    m.copper_layers = [CopperLayer(ordinal=0, name="F.Cu", kind="signal")]
+    m.outline = [square(0, 0, 40, 40) + [(0.0, 0.0)]]
+    tpd = "TPD4E05U06DQAR"
+    m.pads = [
+        pad("J1", "1", "+3V3_DUT", 1, 20), pad("J1", "2", "/NRST", 1, 22), pad("J1", "3", "GND", 1, 24),
+        pad("U28", "1", "+3V3_DUT", 5, 20, tpd), pad("U28", "10", "+3V3_DUT", 5, 21, tpd),
+        pad("U28", "2", "/NRST", 6, 22, tpd), pad("U28", "9", "/NRST", 6, 23, tpd),
+        pad("U28", "3", "GND", 7, 20, tpd), pad("U28", "8", "GND", 7, 21, tpd),
+        pad("U5", "6", "+3V3_DUT", 25, 20, "STM32"), pad("U5", "25", "/NRST", 25, 22, "STM32"),
+        pad("U5", "16", "GND", 25, 24, "STM32"),
+    ]
+    return m
+
+
+def test_a_tpd4e05u06_channel_on_a_supply_clamps_it_and_is_not_its_ic():
+    found = {l.net: l for l in lines.exposed_lines(_ctx(_supply_clamp_board(), routed=False))[0]}
+    assert found["+3V3_DUT"].clamp_ref == "U28"
+    assert found["+3V3_DUT"].ic_pad.ref == "U5"
+    assert found["/NRST"].clamp_ref == "U28" and found["/NRST"].ic_pad.ref == "U5"
+
+
+def test_magjack_pads_are_listed_not_simulated():
+    m = _supply_clamp_board()
+    m.pads += [pad("J7", "1", "/TXP", 1, 30, "HR911105A_C12074"), pad("J7", "8", "GND", 1, 32, "HR911105A_C12074"),
+               pad("U6", "21", "/TXP", 20, 30, "LAN8742A")]
+    skipped: list[dict] = []
+    found = lines.exposed_lines(_ctx(m, routed=False), skipped=skipped)[0]
+    assert "/TXP" not in {l.net for l in found}
+    assert skipped == [{"net": "/TXP", "connector": {"ref": "J7", "pad": "1"}, "reason": skipped[0]["reason"]}]
+    assert "chip side" in skipped[0]["reason"]

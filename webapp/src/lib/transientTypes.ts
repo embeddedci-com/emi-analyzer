@@ -48,11 +48,39 @@ export interface TransientVariant {
   v_clamp_peak_v?: number
   i_clamp_peak_a?: number
   v_connector_peak_v: number
+  /** Format 2, pins with datasheet ratings: the voltage the board's protection holds the pin to. */
+  v_pin_max_v?: number
+  v_pin_min_v?: number
+  /** Distance to the nearer absolute maximum rating; negative when past it. */
+  v_margin_v?: number
+  ns_beyond_abs_max?: number
+  q_pin_uc?: number
+  /** Charge through the pin over the HBM charge (100 pF x V_HBM). */
+  q_ratio?: number
+  i_ratio?: number
+  pin_status?: TransientPinStatus
+  rating_basis?: string
   /** Nothing took the current: the node rose past a tenth of the charge voltage. */
   unclamped: boolean
   /** Sampled on the line's `t_ns` grid. */
   v_pin?: number[]
   i_clamp?: number[]
+}
+
+export type TransientPinStatus = 'below_abs_max' | 'within_rating' | 'beyond_rating' | 'unrated'
+
+export interface TransientPinModel {
+  kind: 'cmos' | 'hv-input' | 'bus' | 'switch' | 'power'
+  description: string
+  part: string
+  pin: string
+  /** From a datasheet (or a run setting); false is the generic CMOS input. */
+  known: boolean
+  abs_min_v: number | null
+  abs_max_v: number | null
+  hbm_v: number | null
+  source: string
+  assumptions: string[]
 }
 
 export type ClampModelKind = 'vendor' | 'table' | 'illustrative'
@@ -72,7 +100,14 @@ export interface TransientLine {
   }
   series_resistor: null | { ref: string; ohm: number }
   through: null | { ref: string; pad: string }
-  ic: null | { ref: string; pad: string; supply: string; supply_v: number }
+  ic: null | {
+    ref: string
+    pad: string
+    supply: string
+    supply_v: number
+    part?: string
+    pin_model?: TransientPinModel | null
+  }
   geometry: {
     routed: boolean
     trunk: TransientSegment
@@ -118,6 +153,8 @@ export interface TransientDoc {
   source_check: string[]
   reference_clamp: { part: string; model: string; assumptions: string[] }
   lines: TransientLine[]
+  /** Connector pads a cable cannot reach (format 2). */
+  not_simulated?: { net: string; connector: { ref: string; pad: string }; reason: string }[]
   models: TransientModelResult[]
   assumptions: string[]
   notes: string[]
