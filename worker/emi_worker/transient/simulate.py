@@ -293,9 +293,23 @@ def simulate_line(line: ExposedLine, clamp: ResolvedClamp | None, reference: Res
         held = dataclasses.replace(pin, esd_structure=False)
         twins = {c.key: dataclasses.replace(c, key=f"{c.key}o", pin=held) for _, c in circuits}
 
-    netlist = build([c for _, c in circuits] + list(twins.values()), definitions, samples, END_S,
-                    OUTPUT_STEP_S, MAX_STEP_S, title=f"{line.net} at {line.connector}")
-    result = ngspice.run(netlist, expect_end_s=END_S)
+    def run(with_twins: dict[str, Circuit]) -> ngspice.Waveforms:
+        text = build([c for _, c in circuits] + list(with_twins.values()), definitions, samples, END_S,
+                     OUTPUT_STEP_S, MAX_STEP_S, title=f"{line.net} at {line.connector}")
+        return ngspice.run(text, expect_end_s=END_S)
+
+    fallback_note = None
+    try:
+        result = run(twins)
+    except ngspice.SimulationError:
+        if not twins:
+            raise
+        # The twin is a pin with almost nothing on it, the stiffest circuit in the deck; when it
+        # alone stops the run, the conducting circuits still say what the pin takes.
+        twins = {}
+        result = run(twins)
+        fallback_note = ("the run with the pin's ESD structure not conducting did not converge, so the "
+                         "margin is from the conducting run and reads no worse than about the abs max")
 
     grid = _grid()
     by_variant: dict[str, list[tuple[Circuit, dict]]] = {}
@@ -326,7 +340,10 @@ def simulate_line(line: ExposedLine, clamp: ResolvedClamp | None, reference: Res
             entry["i_clamp"] = [round(float(x), 4) for x in np.interp(grid, result.time, result[vecs["i_clamp"]])]
         variants_out.append(entry)
 
-    return {"variants": variants_out, "t_ns": [round(float(x) * 1e9, 4) for x in grid]}
+    out = {"variants": variants_out, "t_ns": [round(float(x) * 1e9, 4) for x in grid]}
+    if fallback_note:
+        out["pin_note"] = fallback_note
+    return out
 
 
 def reference_clamp() -> ResolvedClamp:
@@ -382,7 +399,11 @@ def simulate(lines: list[ExposedLine], level: int, polarities: list[int], vendor
             "notes": list(line.notes),
         }
         try:
-            entry.update(simulate_line(line, clamp, reference, level, polarities, kind_of, pin))
+            sim = simulate_line(line, clamp, reference, level, polarities, kind_of, pin)
+            note = sim.pop("pin_note", None)
+            if note:
+                entry["notes"].append(note)
+            entry.update(sim)
         except ngspice.SimulationError as exc:
             log.warning("simulation of %s failed: %s", line.net, exc)
             entry["error"] = str(exc)
