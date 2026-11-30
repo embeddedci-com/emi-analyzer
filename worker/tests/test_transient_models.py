@@ -376,7 +376,8 @@ def test_every_pin_entry_says_where_its_numbers_came_from(part):
     assert entry["datasheet"].startswith("https://") and entry["revision"] and entry["package"]
     for group in entry["groups"]:
         assert group["kind"] in parts.PIN_KINDS
-        assert group["abs_min_v"] < 0 < group["abs_max_v"]
+        upper = group.get("abs_max_v", group.get("abs_max_above_supply_v"))
+        assert group["abs_min_v"] < 0 < upper
         assert group["pins"] and group["notes"]
 
 
@@ -413,6 +414,15 @@ def test_a_load_switch_output_is_a_power_pin_rated_to_6v(value):
     en = parts.pin_model("U69", value, "4", 3.3)
     assert en.kind == "hv-input" and en.abs_max_v == 6.0
     assert not parts.pin_model("U69", value, "3", 3.3).known  # ISET: not in the table
+
+
+def test_an_opa2992_pin_is_clamped_to_its_rails_with_a_limit_that_follows_the_supply():
+    inp = parts.pin_model("U45", "OPA2992IDR", "2", 5.5)  # IN1- on a 5.5 V supply
+    assert inp.known and inp.kind == "cmos" and inp.supply_diode and inp.pin == "IN1-"
+    assert (inp.abs_min_v, inp.abs_max_v, inp.c_pf, inp.hbm_v) == (-0.5, 6.0, 1.0, 2500)
+    out = parts.pin_model("U51", "OPA2992IDR", "1", 14.0)  # OUT1 on the +-14 V stage
+    assert out.pin == "OUT1" and out.abs_max_v == 14.5 and out.hbm_v == 2500
+    assert not parts.pin_model("U51", "OPA2992IDR", "8", 14.0).known  # V+: not in the table
 
 
 def test_an_stm32h563_ft_pin_is_5v_tolerant_with_no_diode_to_vdd():
