@@ -33,7 +33,7 @@ from typing import Iterator
 from ..kicad.geometry import point_segment_distance, ring_area
 from ..transient.parts import clamp_pin_roles, isolated_pad
 from .decoupling import CAP_RE, IC_RE
-from .model import Finding, RuleContext, classify_net
+from .model import Finding, RuleContext, classify_net, net_activity
 from .planes import severity
 from .under import box_ring, pad_box, signals_under
 
@@ -656,6 +656,110 @@ def check_input_filter(ctx: RuleContext) -> Iterator[Finding]:
                     f"stretch of supply and on along the cable. Put a capacitor at the connector."
                 ),
                 net=net, x=x, y=y,
+            )
+
+
+# ---------------------------------------------------------------------------------------
+# Fast signals leaving through a connector
+# ---------------------------------------------------------------------------------------
+
+#: Lines that leave through a connector by design and have their own rules: differential pairs
+#: (USB, Ethernet, LVDS) are balanced and terminated, and a series resistor is not their fix.
+PAIR_LIKE = re.compile(
+    r"usb|mdi|eth|rgmii|rmii|lvds|hdmi|pcie|sata|mipi|(^|[/_.(-])(d[pm]|tx|rx)[pn]?\d*($|[/_.)-])|"
+    r"[_/-](p|n)$|[+-]\)?$",
+    re.I,
+)
+#: Contacts no cable plugs into: pogo pads and test footprints touched only by a fixture.
+NOT_CABLE = re.compile(r"pogo|test_?point|testpoint|tag-?connect|\btp\b", re.I)
+CLOCK_NAME = re.compile(r"(^|[/_.(-])(\w*clk\w*|sck|sclk)($|[/_.+)-])", re.I)
+
+
+def _pitch(pads: list) -> float:
+    """The connector's pin pitch: the shortest distance between two of its pads."""
+    pts = [(p.x, p.y) for p in pads]
+    gaps = [math.dist(a, b) for i, a in enumerate(pts) for b in pts[i + 1:] if math.dist(a, b) > 0.05]
+    return min(gaps) if gaps else 0.0
+
+
+def check_fast_exit(ctx: RuleContext) -> Iterator[Finding]:
+    """Clocks and fast buses that leave the board through a connector.
+
+    The radiator check measures copper on the board. A net that leaves through a connector
+    radiates from the cable or ribbon instead, which is longer than anything on the board and
+    has no plane under it: a 16 MHz SPI clock carried over a ribbon between two boards puts a
+    comb of its harmonics on the ribbon, however short its trace. So every fast net crossing a
+    connector is listed, with the filtering found on its way there (a series resistor or
+    ferrite, a capacitor to ground) and how far its nearest ground pin is on the connector.
+    Unfiltered lines are warnings; filtered ones are listed as information.
+    """
+    rule = "fast-exit"
+    parts = _parts(ctx)
+    # 0 by default, unlike esd-protection: a ribbon between two boards sits well inside the
+    # outline (14 mm on the board this was written for) and radiates as well as any cable.
+    edge_mm = _num(ctx, rule, "edge_mm", 0.0)
+    max_ground_pins = _num(ctx, rule, "max_ground_pins", 2.0)
+
+    for ref, pads in sorted(parts.connectors.items()):
+        if not parts.external(pads, edge_mm) or NOT_CABLE.search(f"{pads[0].footprint} {pads[0].value}"):
+            continue
+        pitch = _pitch(pads)
+        grounds = [q for q in pads if q.net and _kind(q.net) == "ground"]
+        for net, cpad in sorted(parts.lines_leaving(pads).items()):
+            if _kind(net) != "signal" or net_activity(net) != "fast" or PAIR_LIKE.search(net):
+                continue
+            series = [(r, other) for r, other in parts.behind(parts.series_r, net)
+                      + parts.behind(parts.series_l, net)]
+            caps = [c for c, _ in parts.ground_caps.get(net, [])]
+            for _, other in series:
+                caps += [c for c, _ in parts.ground_caps.get(other, [])]
+            filters = [f"{r} ({parts.by_ref[r][0].value})" if parts.by_ref[r][0].value else r
+                       for r, _ in series] + sorted(set(caps))
+
+            entry = [q for q in pads if q.net == net]
+            if grounds and pitch > 0:
+                d = min(math.dist((q.x, q.y), (g.x, g.y)) for q in entry for g in grounds)
+                pins = max(1, round(d / pitch))
+                far_ground = pins > max_ground_pins
+                ground = (f"Its nearest ground pin on {ref} is {pins} pin{'s' if pins != 1 else ''} away"
+                          + (", so the return current spreads over a wide loop in the cable. "
+                             if far_ground else ". "))
+            else:
+                far_ground = not grounds
+                ground = (f"{ref} has no ground pin, so the return current takes whatever path the "
+                          f"cable offers. " if not grounds else "")
+
+            clock = CLOCK_NAME.search(net) is not None
+            what = ("a clock: its harmonics are a comb at multiples of its frequency, and the cable "
+                    "is the antenna" if clock else "a fast bus line, whose edges the cable radiates")
+            x, y = ctx.pt(cpad.x, cpad.y)
+            if filters:
+                yield Finding(
+                    rule=rule,
+                    severity=severity(ctx, rule, "warning" if far_ground else "info"),
+                    title=f"{net} leaves the board at {ref} through {', '.join(filters[:3])}",
+                    detail=(
+                        f"{net} is {what}. It crosses {ref} behind {', '.join(filters)}, which "
+                        f"slows its edges before the cable. {ground}"
+                        f"Check the filter corner against the bit rate, and keep it next to {ref}."
+                    ),
+                    net=net, x=x, y=y,
+                    action="Keep the filter at the connector; put a ground pin next to the line."
+                    if far_ground else "Keep the filter at the connector.",
+                )
+                continue
+            yield Finding(
+                rule=rule,
+                severity=severity(ctx, rule, "warning"),
+                title=f"{net} leaves the board at {ref} with no filter",
+                detail=(
+                    f"{net} is {what}. It crosses {ref} with no series resistor, ferrite or "
+                    f"capacitor to ground on the way, so its full edge rate reaches the cable. "
+                    f"{ground}A series resistor at the driver (22-100 ohm), or a ferrite and a small "
+                    f"capacitor at the connector, cuts the harmonics that radiate."
+                ),
+                net=net, x=x, y=y,
+                action="Add a series resistor at the driver or an RC/ferrite filter at the connector.",
             )
 
 

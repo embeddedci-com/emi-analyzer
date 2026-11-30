@@ -343,6 +343,22 @@
     ]
   },
   {
+    "id": "fast-exit",
+    "title": "Fast signals leaving the board",
+    "about": "Clocks and fast buses that cross a connector into a cable or ribbon, with the filtering found on the way and how far the nearest ground pin is. The cable, not the trace, is then the antenna.",
+    "category": "Radiation",
+    "params": [
+      {
+        "key": "edge_mm",
+        "default": 0.0
+      },
+      {
+        "key": "max_ground_pins",
+        "default": 2.0
+      }
+    ]
+  },
+  {
     "id": "power-neck",
     "title": "Thin power traces",
     "about": "Supply copper squeezed through a thin trace between two wide pieces, so all the current goes through it; and, when a net group gives a net its current, traces narrower than IPC-2221 asks for.",

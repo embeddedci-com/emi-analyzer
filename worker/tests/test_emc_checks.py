@@ -378,3 +378,64 @@ def test_found_by_its_inductor_when_the_name_says_nothing():
 
 def test_a_ferrite_bead_is_not_a_regulator():
     assert run(emc.check_switch_node, _buck(net="Net-(U9-VDDA)", pour=8.0, inductor_value="100Ω @100MHz")) == []
+
+
+# ---- Fast signals leaving through a connector ----------------------------------------------
+
+def _ribbon(series=None, cap=False, ground_pins=("2",), footprint="FPC-SMD_24P-P0.50", conn_y=30.0):
+    """A ribbon connector inside the outline carrying /DAC_SCLK from U1, 0.5 mm pitch."""
+    m = board()
+    nets = {"1": "/DAC_SCLK"}
+    for n in ground_pins:
+        nets[n] = "GND"
+    m.pads = [pad("CN1", str(i), nets.get(str(i), f"/SPARE{i}"), 10 + 0.5 * i, conn_y, footprint=footprint)
+              for i in range(1, 9)]
+    m.pads += [pad("U2", str(i), f"/SPARE{i}", 30, 2.0 * i) for i in range(1, 9) if str(i) not in nets]
+    line = "/DAC_SCLK"
+    if series:
+        m.pads += [pad("R1", "1", "/DAC_SCLK", 15, 25, value=series), pad("R1", "2", "/SCLK_SRC", 16, 25, value=series)]
+        line = "/SCLK_SRC"
+    m.pads.append(pad("U1", "5", line, 20, 20))
+    if cap:
+        m.pads += [pad("C1", "1", "/DAC_SCLK", 12, 28), pad("C1", "2", "GND", 12, 27)]
+    return m
+
+
+def test_an_unfiltered_clock_into_a_ribbon_inside_the_outline_is_found():
+    f = run(emc.check_fast_exit, _ribbon())
+    assert titles(f) == ["/DAC_SCLK leaves the board at CN1 with no filter"]
+    assert f[0].severity == "warning" and "a clock" in f[0].detail and "1 pin away" in f[0].detail
+
+
+def test_a_series_resistor_or_a_capacitor_makes_it_information():
+    f = run(emc.check_fast_exit, _ribbon(series="100"))
+    assert titles(f) == ["/DAC_SCLK leaves the board at CN1 through R1 (100)"]
+    assert f[0].severity == "info"
+    f = run(emc.check_fast_exit, _ribbon(cap=True))
+    assert f[0].severity == "info" and "C1" in f[0].title
+
+
+def test_a_filtered_line_far_from_any_ground_pin_is_still_a_warning():
+    f = run(emc.check_fast_exit, _ribbon(series="100", ground_pins=("8",)))
+    assert f[0].severity == "warning" and "7 pins away" in f[0].detail
+    f = run(emc.check_fast_exit, _ribbon(ground_pins=()))
+    assert "has no ground pin" in f[0].detail
+
+
+def test_slow_lines_pairs_and_pogo_pads_are_not_fast_exits():
+    m = _ribbon()
+    for p in m.pads:
+        if p.net == "/DAC_SCLK":
+            p.net = "/I2C_SCL"
+    assert run(emc.check_fast_exit, m) == []
+    m = _ribbon()
+    for p in m.pads:
+        if p.net == "/DAC_SCLK":
+            p.net = "/USB_D+"
+    assert run(emc.check_fast_exit, m) == []
+    assert run(emc.check_fast_exit, _ribbon(footprint="Pogo_Pads_2x03_P2.54mm")) == []
+
+
+def test_edge_mm_restricts_it_to_connectors_at_the_edge():
+    assert run(emc.check_fast_exit, _ribbon(), {"fast-exit": {"params": {"edge_mm": 5}}}) == []
+    assert len(run(emc.check_fast_exit, _ribbon(conn_y=1.0), {"fast-exit": {"params": {"edge_mm": 5}}})) == 1

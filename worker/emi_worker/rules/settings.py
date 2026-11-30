@@ -308,6 +308,19 @@ RULE_CATALOGUE: dict[str, dict] = {
                  "the way in.",
         "params": {"edge_mm": 5.0, "max_distance_mm": 15.0},
     },
+    "fast-exit": {
+        "title": "Fast signals leaving the board",
+        "category": "Radiation",
+        "about": "Clocks and fast buses that cross a connector into a cable or ribbon, with the "
+                 "filtering found on the way and how far the nearest ground pin is. The cable, not "
+                 "the trace, is then the antenna.",
+        # edge_mm: 0 = every connector (pogo and test pads excluded), since a ribbon between boards
+        # sits inside the outline; set it to judge connectors by the edge as esd-protection does.
+        # max_ground_pins: a line whose nearest
+        # ground pin on the connector is further than this many pins away is a warning even when
+        # it is filtered.
+        "params": {"edge_mm": 0.0, "max_ground_pins": 2.0},
+    },
     "power-neck": {
         "title": "Thin power traces",
         "category": "Power integrity",

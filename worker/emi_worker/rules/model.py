@@ -72,7 +72,7 @@ def classify_net(name: str) -> str:
 #: Names that say a net carries fast edges. Word-ish matching: "SCK" in "/SPI1_SCK", not in
 #: "/BACKLIGHT"; KiCad's unnamed nets count too, "Net-(USB1-D+)".
 FAST_NET = re.compile(
-    r"(^|[/_.(-])(clk\w*|\w*clk|sck|sclk|mclk|bclk|lrclk|mosi|miso|copi|cipo|sdo|sdi|spi\w*|"
+    r"(^|[/_.(-])(clk\w*|\w*clk|sck|sclk|mclk|bclk|lrclk|mosi|miso|copi|cipo|sdo|sdi|din|dout|spi\w*|"
     r"qspi\w*|ospi\w*|sdio\w*|sd_\w*|mmc\w*|emmc\w*|cmd|dat[0-7]|usb\w*|d[+-]|dp|dm|"
     r"eth\w*|rgmii\w*|rmii\w*|mdi|mdi[\d_+-]\w*|tx_en|rx_dv|tx_clk|rx_clk|ref_clk|hdmi\w*|"
     r"lvds\w*|mipi\w*|csi\w*|dsi\w*|pcie\w*|sata\w*|ddr\w*|dq\w*|dqs\w*|psram\w*)($|[/_.+)-])",
