@@ -15,7 +15,7 @@ import {
   branchesOf, fmtRange, frequencies, rankRecommendations, type DecBranch, type DecouplingDoc,
 } from '../decoupling'
 import type { Features, Run } from '../emiApi'
-import type { TransientDoc, TransientVariantId } from '../transientTypes'
+import type { TransientDoc, TransientLine, TransientVariantId } from '../transientTypes'
 import {
   diffCables, diffEsd, diffFindings, diffNets, findingsHeadline, groupByRule, peakOf,
   type FindingChange,
@@ -452,6 +452,14 @@ function cableSection(doc: CablesDoc): CableSection {
   }
 }
 
+function seriesText(l: TransientLine): string | null {
+  const resistors = l.series_resistors ?? (l.series_resistor ? [l.series_resistor] : [])
+  if (!resistors.length) return null
+  return resistors
+    .map((r) => `${r.ref} (${r.ohm} ohm${r.position === 'after_clamp' ? ', after the clamp' : ''})`)
+    .join(', ')
+}
+
 function esdSection(doc: TransientDoc): EsdSection {
   const lines = [...doc.lines]
     .sort((a, b) => `${a.connector.ref}.${a.connector.pad}`.localeCompare(
@@ -468,7 +476,7 @@ function esdSection(doc: TransientDoc): EsdSection {
         clamp: l.clamp
           ? { ref: `${l.clamp.ref}.${l.clamp.pad}`, part: l.clamp.part, model: l.clamp.model, source: l.clamp.source }
           : null,
-        seriesResistor: l.series_resistor ? `${l.series_resistor.ref} (${l.series_resistor.ohm} ohm)` : null,
+        seriesResistor: seriesText(l),
         ic: l.ic ? `${l.ic.ref}.${l.ic.pad} (${l.ic.supply}, ${l.ic.supply_v} V)` : null,
         peak: peakOf(laid),
         comparison: better

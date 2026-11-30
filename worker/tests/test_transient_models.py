@@ -233,6 +233,64 @@ def test_a_clamp_behind_a_series_resistor_keeps_the_resistor_in_the_circuit():
     assert math.isclose(line.tree.ic_stub.length_mm, 7.0, abs_tol=1e-6)
 
 
+def _after_clamp_board():
+    """J1 -> D1 4 mm in -> R1 (10 ohm) 3 mm on -> U1 another 3 mm, on the far net."""
+    m = BoardModel()
+    m.thickness_mm = 1.6
+    m.copper_layers = [CopperLayer(ordinal=0, name="F.Cu", kind="signal")]
+    m.outline = [square(0, 0, 40, 40) + [(0.0, 0.0)]]
+    m.nets = ["/DP", "/DP_IC", "GND"]
+    m.pads = [
+        pad("J1", "1", "/DP", 1, 20), pad("J1", "2", "GND", 1, 22),
+        pad("D1", "1", "/DP", 5, 20, value="PESD5V0S1BA"), pad("D1", "2", "GND", 5, 21.5, value="PESD5V0S1BA"),
+        pad("R1", "1", "/DP", 8, 20, value="10"), pad("R1", "2", "/DP_IC", 9, 20, value="10"),
+        pad("U1", "4", "/DP_IC", 12, 20),
+    ]
+    m.tracks = [Track(layer="F.Cu", net="/DP", width_mm=0.3, pts=[(1, 20), (8, 20)]),
+                Track(layer="F.Cu", net="/DP_IC", width_mm=0.3, pts=[(9, 20), (12, 20)])]
+    return m
+
+
+def test_a_series_resistor_after_the_clamp_leads_to_the_ic():
+    found, _ = lines.exposed_lines(_ctx(_after_clamp_board()))
+    assert len(found) == 1
+    line = found[0]
+    assert (line.clamp_ref, line.clamp_net) == ("D1", "/DP")
+    assert (line.ic_pad.ref, line.ic_net) == ("U1", "/DP_IC")
+    assert line.series_after[:2] == ("R1", 10.0) and line.series_resistor is None
+    assert line.tree.routed
+    # Connector to the clamp pad, then on to the resistor's pad; the tail is beyond the resistor.
+    assert math.isclose(line.tree.trunk.length_mm, 4.0, abs_tol=0.05)
+    assert math.isclose(line.tree.clamp_stub.length_mm, 0.0, abs_tol=0.05)
+    assert math.isclose(line.tree.ic_stub.length_mm, 3.0, abs_tol=0.05)
+    assert math.isclose(line.ic_tail.length_mm, 3.0, abs_tol=0.05)
+    assert not any(n.startswith("no IC found") for n in line.notes)
+    assert any("after the clamp" in n for n in line.notes)
+
+
+def test_without_an_ic_beyond_it_a_resistor_after_the_clamp_changes_nothing():
+    m = _after_clamp_board()
+    m.pads = [p for p in m.pads if p.ref != "U1"]
+    line = lines.exposed_lines(_ctx(m))[0][0]
+    assert line.ic_pad is None and line.series_after is None and line.ic_tail is None
+    assert any(n.startswith("no IC found") for n in line.notes)
+
+
+def test_an_r_clamps_own_resistor_is_not_taken_for_one_after_the_clamp():
+    m = BoardModel()
+    m.thickness_mm = 1.6
+    m.copper_layers = [CopperLayer(ordinal=0, name="F.Cu", kind="signal")]
+    m.outline = [square(0, 0, 40, 40) + [(0.0, 0.0)]]
+    m.pads = [
+        pad("J1", "1", "/PIN", 1, 20), pad("U9", "1", "/PIN", 2, 22),
+        pad("R1", "1", "/PIN", 3, 20, value="1k"), pad("R1", "2", "/PIN_R", 4, 20, value="1k"),
+        pad("D1", "1", "GND", 5, 19, value="BAT54S"), pad("D1", "3", "/PIN_R", 5, 20, value="BAT54S"),
+    ]
+    line = lines.exposed_lines(_ctx(m, routed=False))[0][0]
+    assert line.series_resistor[:2] == ("R1", 1000.0)
+    assert line.series_after is None and line.ic_pad is None
+
+
 def test_an_unprotected_line_is_still_simulated():
     m = _t_board()
     m.pads = [p for p in m.pads if p.ref != "D1"]

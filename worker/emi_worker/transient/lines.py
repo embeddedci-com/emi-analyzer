@@ -15,7 +15,10 @@ Two arrangements need more than a tree on one net:
   * an R-clamp, where the clamp sits behind a series resistor: the connector-to-resistor lead
     is kept, and the tree starts at the resistor's far pad;
   * a feed-through array (USBLC6-2SC6 pins 1 and 6), where the line passes through the package
-    and the IC is on the other pin's net: the IC stub starts at that pin.
+    and the IC is on the other pin's net: the IC stub starts at that pin;
+  * a series resistor after the clamp (connector -> clamp -> R -> IC, a USB switch behind its
+    TVS array): the tree on the clamp's net ends at the resistor's pad, and a tail runs from the
+    resistor's far pad to the IC on the next net.
 """
 
 from __future__ import annotations
@@ -86,6 +89,10 @@ class ExposedLine:
     series_resistor: tuple[str, float, object, object] | None = None
     #: Connector to the series resistor, when there is one.
     lead: Segment | None = None
+    #: (ref, ohms, pad on the clamp net, pad on the IC net) for a resistor between clamp and IC.
+    series_after: tuple[str, float, object, object] | None = None
+    #: The resistor's far pad to the IC pin, when there is a resistor after the clamp.
+    ic_tail: Segment | None = None
     #: A feed-through clamp's far pin, when the IC is beyond the package.
     through_pad: object | None = None
     ic_pad: object | None = None
@@ -257,6 +264,33 @@ def _supply(parts, ic_ref: str) -> tuple[str, float]:
     return (supplies[0] if supplies else ""), DEFAULT_SUPPLY_V
 
 
+def _ohms(line: ExposedLine, rref: str, rpad) -> float:
+    ohms = parse_ohms(rpad.value)
+    if ohms is None:
+        ohms = 100.0
+        line.notes.append(f"{rref}'s value {rpad.value!r} could not be read; 100 Ω assumed")
+    return ohms
+
+
+def _after_clamp(el: _Electrics, parts, line: ExposedLine, clamp_refs: set[str]):
+    """(resistor ref, its pad on the clamp net, its far pad, the IC pad) for connector -> clamp
+    -> R -> IC, or None. The resistor nearest the clamp that leads to a signal net with an IC
+    wins; one that leads back toward the connector (an R-clamp's own resistor) is not it."""
+    best = None
+    back = line.series_resistor[0] if line.series_resistor else None
+    for rref, rpad, other in parts.series_r.get(line.clamp_net, []):
+        if rref == back or other == line.net or emc._kind(other) != "signal":
+            continue
+        ics = [q for q in parts.by_net[other] if IC_RE.match(q.ref) and q.ref not in clamp_refs]
+        if not ics:
+            continue
+        far = next(p for p in parts.by_ref[rref] if p.net == other)
+        dist = el.path(line.clamp_net, line.clamp_pad, rpad)[0]
+        if best is None or dist < best[0]:
+            best = (dist, rref, rpad, far, _nearest(el, other, far, ics))
+    return best[1:] if best else None
+
+
 def exposed_lines(ctx: RuleContext, edge_mm: float = 5.0, only: set[str] | None = None,
                   skipped: list[dict] | None = None) -> tuple[list[ExposedLine], list[str]]:
     """Every line the esd-protection check looks at, with the geometry to simulate it.
@@ -295,10 +329,7 @@ def exposed_lines(ctx: RuleContext, edge_mm: float = 5.0, only: set[str] | None 
                     if emc._kind(other) != "signal" or not parts.clamps.get(other):
                         continue
                     far = next(p for p in parts.by_ref[rref] if p.net == other)
-                    ohms = parse_ohms(rpad.value)
-                    if ohms is None:
-                        ohms = 100.0
-                        line.notes.append(f"{rref}'s value {rpad.value!r} could not be read; 100 Ω assumed")
+                    ohms = _ohms(line, rref, rpad)
                     length, _, path = el.path(net, cpad, rpad)
                     ps, z0 = el.per_mm(net, path, _pad_layer(cpad))
                     line.lead = _segment(length, ps, z0, path.vias if path is not None else 0)
@@ -331,6 +362,23 @@ def exposed_lines(ctx: RuleContext, edge_mm: float = 5.0, only: set[str] | None 
                 if beyond:
                     line.through_pad, line.ic_net = partner, partner.net
                     line.ic_pad = _nearest(el, partner.net, partner, beyond)
+                else:
+                    hop = _after_clamp(el, parts, line, clamp_refs)
+                    if hop is not None:
+                        rref, rpad, far, ic = hop
+                        ohms = _ohms(line, rref, rpad)
+                        line.series_after = (rref, ohms, rpad, far)
+                        line.ic_pad, line.ic_net = ic, far.net
+                        line.notes.append(
+                            f"{ic.ref} sits behind {rref} ({ohms:g} Ω) after the clamp; the resistor is in the "
+                            f"circuit between the clamp's line and the pin"
+                        )
+                        left_out = len(parts.ground_caps.get(line.clamp_net, []))
+                        if left_out:
+                            line.notes.append(
+                                f"{left_out} capacitor{'s' if left_out != 1 else ''} to ground on {line.clamp_net}, "
+                                f"between the clamp and {rref}, {'are' if left_out != 1 else 'is'} not in the circuit"
+                            )
             if line.ic_pad is not None:
                 line.ic_supply_net, line.ic_supply_v = _supply(parts, line.ic_pad.ref)
             else:
@@ -341,6 +389,14 @@ def exposed_lines(ctx: RuleContext, edge_mm: float = 5.0, only: set[str] | None 
                 length, routed, path = el.path(line.ic_net, line.through_pad, line.ic_pad)
                 ps, z0 = el.per_mm(line.ic_net, path, _pad_layer(line.through_pad))
                 line.tree.ic_stub = line.tree.ic_path = _segment(length, ps, z0, path.vias if path is not None else 0)
+                line.tree.routed = line.tree.routed and routed
+            elif line.series_after is not None:
+                # The tree on the clamp's net ends at the resistor; the tail is beyond it.
+                _, _, rpad, far = line.series_after
+                line.tree = build_tree(el, line.clamp_net, root, line.clamp_pad, rpad)
+                length, routed, path = el.path(line.ic_net, far, line.ic_pad)
+                ps, z0 = el.per_mm(line.ic_net, path, _pad_layer(far))
+                line.ic_tail = _segment(length, ps, z0, path.vias if path is not None else 0)
                 line.tree.routed = line.tree.routed and routed
             else:
                 line.tree = build_tree(el, line.clamp_net, root, line.clamp_pad, line.ic_pad)

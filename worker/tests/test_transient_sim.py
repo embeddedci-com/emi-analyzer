@@ -229,7 +229,7 @@ def test_element_names_are_unique_even_with_zero_length_segments():
     zero = lines.Segment(length_mm=0.0, td_ps=0.0, z0_ohm=50.0)
     c = netlist.Circuit(key="k0", trunk=zero, clamp_stub=zero, ic_stub=zero, ground_nh=1.0, via_nh=1.0,
                         clamp=netlist.ClampInstance(subckt="EMI_X", roles=["io", "gnd", "rail"], rail_v=5.0),
-                        lead=zero, series_ohm=100.0, net_c_nf=100.0)
+                        lead=zero, series_ohm=100.0, net_c_nf=100.0, ic_series_ohm=10.0, ic_tail=zero)
     names = [ln.split()[0].lower() for ln in netlist.circuit_lines(c, [(0.0, 0.0), (1e-9, 1.0)])
              if ln and not ln.startswith(("*", "+", "."))]
     dupes = sorted({n for n in names if names.count(n) > 1})
@@ -250,6 +250,37 @@ def test_a_clamp_behind_a_series_resistor_is_not_mistaken_for_no_clamp():
     line.lead = lines.Segment(length_mm=2.0, td_ps=12.0, z0_ohm=50.0)
     variants, _ = _simulate(line)
     assert not variants["as_laid_out"]["unclamped"]
+
+
+def test_a_resistor_after_the_clamp_sits_between_the_clamp_line_and_the_pin():
+    plain = _line(0.0)
+    behind = _line(0.0)
+    behind.series_after = ("R1", 47.0, None, None)
+    behind.ic_tail = lines.Segment(length_mm=1.0, td_ps=6.0, z0_ohm=50.0)
+    text = "\n".join(netlist.circuit_lines(simulate._circuits(behind, simulate.resolve_clamp(behind, {}, {}),
+                                                               simulate.reference_clamp(), classify_net, [1])[0][1],
+                                            [(0.0, 0.0), (1e-9, 1.0)]))
+    assert "Rk0_ser2 k0_ra k0_rb 47" in text
+    v_plain = _simulate(plain)[0]["as_laid_out"]
+    v_behind = _simulate(behind)[0]["as_laid_out"]
+    # The clamp holds about the same voltage; the resistor limits what reaches the pin.
+    assert abs(v_behind["i_pin_peak_a"]) < abs(v_plain["i_pin_peak_a"])
+    assert not v_behind["unclamped"]
+
+
+def test_a_large_resistor_after_the_clamp_feeds_a_lumped_tail_that_finishes():
+    """USB CC behind 10 kOhm, 72 mm to an ADC pin with 10 nF on it: as a ladder the tail never
+    finished in ngspice."""
+    line = _line(0.0)
+    line.series_after = ("R1", 10_000.0, None, None)
+    line.ic_tail = lines.Segment(length_mm=72.0, td_ps=72.0 * 5.6, z0_ohm=66.0)
+    line.net_c_nf = 10.0
+    circuit = simulate._circuits(line, simulate.resolve_clamp(line, {}, {}), simulate.reference_clamp(),
+                                 classify_net, [1])[0][1]
+    text = "\n".join(netlist.circuit_lines(circuit, [(0.0, 0.0), (1e-9, 1.0)]))
+    assert "Ck0_tailc k0_rb 0 6.10909p" in text and "_lnit" + "l0" not in text
+    laid = _simulate(line)[0]["as_laid_out"]
+    assert abs(laid["v_pin_peak_v"]) < 1.0 and not laid["unclamped"]
 
 
 def test_decoupling_on_the_net_absorbs_a_discharge_at_a_supply_pin():
