@@ -45,6 +45,11 @@ MAX_TITLE = 120
 #: section's cutoff is above 20 GHz, far past the band a 0.8 ns rise occupies.
 SECTION_PS = 12.0
 MAX_SECTIONS = 60
+#: A resistor after the clamp this many times the tail's impedance feeds it a trickle: the tail
+#: is one node, its capacitance lumped. As a ladder it is an undamped resonator behind a near
+#: current source, and with a filter capacitor at the pin (USB CC behind 10 kOhm into 10 nF)
+#: ngspice's timestep collapsed and the line never finished.
+LUMPED_TAIL_RATIO = 10.0
 
 
 @dataclass
@@ -234,7 +239,11 @@ def circuit_lines(c: Circuit, samples: list[tuple[float, float]]) -> list[str]:
             _line(out, k, "is", start, f"{k}_ra", c.ic_stub, c.via_nh)
             out.append(f"R{k}_ser2 {k}_ra {k}_rb {max(c.ic_series_ohm, 1e-3):.6g}")
             out.append(f"R{k}_ser2g {k}_rb 0 1e9")
-            _line(out, k, "it", f"{k}_rb", f"{k}_u", c.ic_tail, c.via_nh)
+            tail = c.ic_tail
+            if tail is not None and tail.td_ps >= MIN_TD_PS and c.ic_series_ohm >= LUMPED_TAIL_RATIO * tail.z0_ohm:
+                out.append(f"C{k}_tailc {k}_rb 0 {tail.td_ps / tail.z0_ohm:.6g}p")
+                tail = None
+            _line(out, k, "it", f"{k}_rb", f"{k}_u", tail, c.via_nh)
         else:
             _line(out, k, "is", start, f"{k}_u", c.ic_stub, c.via_nh)
         pin = c.pin or parts.PinModel()

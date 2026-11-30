@@ -268,6 +268,21 @@ def test_a_resistor_after_the_clamp_sits_between_the_clamp_line_and_the_pin():
     assert not v_behind["unclamped"]
 
 
+def test_a_large_resistor_after_the_clamp_feeds_a_lumped_tail_that_finishes():
+    """USB CC behind 10 kOhm, 72 mm to an ADC pin with 10 nF on it: as a ladder the tail never
+    finished in ngspice."""
+    line = _line(0.0)
+    line.series_after = ("R1", 10_000.0, None, None)
+    line.ic_tail = lines.Segment(length_mm=72.0, td_ps=72.0 * 5.6, z0_ohm=66.0)
+    line.net_c_nf = 10.0
+    circuit = simulate._circuits(line, simulate.resolve_clamp(line, {}, {}), simulate.reference_clamp(),
+                                 classify_net, [1])[0][1]
+    text = "\n".join(netlist.circuit_lines(circuit, [(0.0, 0.0), (1e-9, 1.0)]))
+    assert "Ck0_tailc k0_rb 0 6.10909p" in text and "_lnit" + "l0" not in text
+    laid = _simulate(line)[0]["as_laid_out"]
+    assert abs(laid["v_pin_peak_v"]) < 1.0 and not laid["unclamped"]
+
+
 def test_decoupling_on_the_net_absorbs_a_discharge_at_a_supply_pin():
     bare = _line(0.0, with_clamp=False)
     decoupled = _line(0.0, with_clamp=False)
