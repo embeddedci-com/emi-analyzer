@@ -135,6 +135,25 @@ docker build --build-arg OPENEMS_IMAGE=emi-openems:local -t emi-worker worker
 Either image's build fails if the solver's answer on inductors is not the one its
 `OPENEMS_SOURCE` promises.
 
+## Running one stage without a server
+
+To check a board from a script, or to try a setting before uploading, run one stage on a board
+file directly. Nothing is sent anywhere; the stage's artifacts are written to `--out`:
+
+```bash
+python -m emi_worker.local rules board.kicad_pcb --out out/
+python -m emi_worker.local transient board.kicad_pcb --level 2 --set esd-protection.edge_mm=0 \
+  --what-if '[{"series_ohm": 0}, {"clamp": "ESD8004"}]' --out out/
+```
+
+The ESD, cable and conducted stages need ngspice or nec2c; the worker image has both, so on a
+machine without them run it there with your board mounted:
+
+```bash
+docker run --rm -v "$PWD":/work -w /work --entrypoint python embeddedci/emi-worker:slim \
+  -m emi_worker.local transient board.kicad_pcb --level 2 --out out/
+```
+
 ## Configuration
 
 | Variable | Default | |

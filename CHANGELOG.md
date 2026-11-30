@@ -23,6 +23,11 @@ The KiCad plugin is versioned and released separately; see
   margins, so a part swap or a resistor value is compared on the board's own routing.
 - MCP: `esd` shows each line's verdict against its IC pin's datasheet rating, with the charge
   ratio, and the what-if variants.
+- Worker: `python -m emi_worker.local {rules,transient,cable,conducted} BOARD --out DIR` runs one
+  stage on a board file with no server, writing the stage's artifacts to DIR. `--set
+  rule.param=value` sets a rule parameter as a run setting (for example
+  `esd-protection.edge_mm=0` to discharge into every connector), `--level`, `--polarity` and
+  `--what-if` set the ESD run, and `--params` passes any other run parameter as JSON.
 - MCP (experimental): the `decoupling` tool can return the supply impedance |Z| at an IC's
   supply pins, at the frequencies the agent asks for (`impedance_hz`) or on a default log grid
   (`impedance`), as laid out and with each recommended change applied. It is the same lumped
