@@ -403,6 +403,18 @@ def test_a_usb_switch_is_tolerant_above_its_supply():
     assert pin.abs_max_v == 7.0 and pin.c_pf == 6.0
 
 
+@pytest.mark.parametrize("value", ["SY6280AAC", "SY6280AAAC"])
+def test_a_load_switch_output_is_a_power_pin_rated_to_6v(value):
+    out = parts.pin_model("U69", value, "1", 3.3)  # OUT on +3V3_DUT
+    assert out.known and out.kind == "power" and out.pin == "OUT"
+    assert not out.supply_diode and out.gnd_diode  # reverse blocking: no body diode to IN
+    assert (out.abs_min_v, out.abs_max_v, out.hbm_v) == (-0.3, 6.0, 2000)
+    assert parts.pin_model("U69", value, "5", 3.3).kind == "power"
+    en = parts.pin_model("U69", value, "4", 3.3)
+    assert en.kind == "hv-input" and en.abs_max_v == 6.0
+    assert not parts.pin_model("U69", value, "3", 3.3).known  # ISET: not in the table
+
+
 def test_a_part_rated_far_below_ground_gets_no_ground_diode():
     assert not parts.pin_model("U27", "TPS259470ARPWR", "5", 5.0).gnd_diode  # IN: -15 V
     assert parts.pin_model("U27", "TPS259470ARPWR", "6", 5.0).gnd_diode  # OUT: -0.3 V

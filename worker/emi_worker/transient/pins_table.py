@@ -124,6 +124,33 @@ PINS: dict[str, dict] = {
             },
         ],
     },
+    "SY6280": {
+        "manufacturer": "Silergy",
+        "datasheet": "https://static.chipdip.ru/lib/008/DOC013008826.pdf",
+        "revision": "SY6280/A Rev1.0C",
+        "package": "SOT23-5 (SY6280AAC, SY6280AAAC)",
+        "hbm_v": 2000,
+        "groups": [
+            {
+                "pins": {"1": "OUT", "5": "IN"},
+                "kind": "power",
+                "abs_min_v": -0.3, "abs_max_v": 6.0,
+                "notes": "All pins -0.3 to 6 V. Reverse blocking with no body diode: OUT can be forced "
+                         "above IN at shutdown, so OUT has no path to IN. HBM 2 kV, MM 200 V. The SY6280 "
+                         "discharges OUT through 120 ohm at shutdown (not the A variant). Pin capacitance "
+                         "and the internal clamp are not stated. silergy.com needs a login; Silergy's "
+                         "PDF read from a distributor copy (Rev 0.3, a preliminary spec, gives the "
+                         "same 6 V and 2 kV).",
+            },
+            {
+                "pins": {"4": "EN"},
+                "kind": "hv-input",
+                "abs_min_v": -0.3, "abs_max_v": 6.0,
+                "notes": "All pins -0.3 to 6 V; recommended 0 to 5.5 V for every pin but IN, independent "
+                         "of IN, so no diode from EN to IN is assumed. EN leakage 1 uA max at 5 V.",
+            },
+        ],
+    },
 }
 
 CONNECTORS: dict[str, dict] = {
