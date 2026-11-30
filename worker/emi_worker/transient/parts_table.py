@@ -7,7 +7,9 @@ does not state is absent, and the model built from the entry says what it assume
 The set is the parts found on the boards this analyzer was calibrated against. Read on
 2026-09-11; where the manufacturer's site refused the download, the manufacturer's own PDF was
 read from a distributor copy, and ``notes`` says so -- a newer revision may exist. TPD4E05U06,
-SMAJ22CA, ESD2CAN36, H24VNT2B and SRV05-4A were added on 2026-11-29;
+SMAJ22CA, ESD2CAN36, H24VNT2B and SRV05-4A were added on 2026-11-29, and TPD4E02B04, ESD224
+and ESD8004 the same day (low-clamping USB arrays); USBLC6-2SC6's notes were
+extended the same day from its datasheet's application section;
 the two Hongjiacheng parts from the manufacturer's PDFs as LCSC hosts them.
 
 Entry fields (all optional except topology and source):
@@ -40,8 +42,16 @@ TABLE: dict[str, dict] = {
         "v_c_points": [[1.0, 12.0, "8/20 µs, I/O to GND"], [5.0, 17.0, "8/20 µs, I/O to GND"]],
         "c_j_pf": 2.5,
         "v_f_points": [[0.01, 1.1]],
-        "notes": "st.com timed out; ST's Rev 5 PDF read from a distributor copy. Pins 1/6 and 3/4 "
-                 "are the same internal line (flow-through layout).",
+        "notes": "st.com timed out; ST's Rev 5 PDF read from a distributor copy (rechecked "
+                 "2026-11-29: the copies LCSC serves are still Rev 5). Pins 1/6 and 3/4 are the "
+                 "same internal line (flow-through layout, Figure 18). C I/O-GND 2.5 pF typ, 3.5 pF "
+                 "max at 1.65 V. Clamping is 8/20 us only; no TLP data. IEC 61000-4-2 15 kV contact "
+                 "in Table 1 (8 kV contact on page 1). VBUS (pin 5) goes to the 5 V supply with "
+                 "CBUS = 100 nF at the pin (Figures 14 and 18); unconnected, the rail TVS is not "
+                 "in the path to ground. Figure 17 gives ST's PSpice cell: Dlow GND->I/O (CJO 0.9p, "
+                 "RS 0.2), Dhigh I/O->VBUS (CJO 2.0p, RS 0.52), Dzener GND->VBUS (BV 7.3, CJO 40p, "
+                 "RS 0.84), all M 0.3333 VJ 0.6 TT 0.1u; L I/O 750p, R I/O 110m, L GND 550p, "
+                 "R GND 60m.",
     },
     "USBLC6-4SC6": {
         "manufacturer": "STMicroelectronics",
@@ -207,6 +217,55 @@ TABLE: dict[str, dict] = {
         "v_f_points": [[0.01, 1.0]],
         "notes": "Pinout as Semtech's SRV05-4. I_PP 4 A (8/20 µs); IEC 61000-4-2 15 kV contact and "
                  "air; C_J 1.0 pF typ I/O to GND; V_F 1.0 V max at 10 mA.",
+    },
+    "TPD4E02B04": {
+        "manufacturer": "Texas Instruments",
+        "datasheet": "https://www.ti.com/lit/ds/symlink/tpd4e02b04.pdf",
+        "revision": "SLVSD85B, revised July 2016",
+        "topology": "tvs-bi",
+        "pins": {"1": "io:1", "2": "io:2", "3": "gnd", "4": "io:3", "5": "io:4", "8": "gnd"},
+        "v_br_v": 5.8, "v_br_basis": "holding voltage after snapback (V_BRF 5.5-7.5 V, 6.4 V typ, is before it)",
+        "i_t_ma": 1.0,
+        "v_c_points": [[1.0, 6.6, "TLP, IO to GND and GND to IO"], [5.0, 8.8, "TLP, IO to GND and GND to IO"]],
+        "c_j_pf": 0.25,
+        "notes": "DQA package, same pinout as TPD4E05U06 (IO 1, 2, 4, 5; GND 3, 8; NC 6, 7, 9, 10 for "
+                 "straight-through routing). Symmetric snapback clamp; R_DYN 0.47 ohm. Modeled from the "
+                 "holding voltage so the fit follows the TLP curve; the sub-nanosecond trigger overshoot "
+                 "of a snapback device is not modeled. IEC 61000-4-2 12 kV contact.",
+    },
+    "ESD224": {
+        "manufacturer": "Texas Instruments",
+        "datasheet": "https://www.ti.com/lit/ds/symlink/esd224.pdf",
+        "revision": "SLVSEB4A, revised March 2018",
+        "topology": "tvs-bi",
+        "pins": {"1": "io:1", "2": "io:2", "3": "gnd", "4": "io:3", "5": "io:4", "8": "gnd"},
+        "v_br_v": 6.3, "v_br_basis": "holding voltage after snapback (V_BRF 5-7.9 V is before it)",
+        "i_t_ma": 1.0,
+        "v_c_points": [[1.0, 7.0, "TLP, intrinsic, IO to GND and GND to IO"],
+                       [5.0, 9.0, "TLP, intrinsic, IO to GND and GND to IO"],
+                       [16.0, 14.0, "TLP, intrinsic, IO to GND and GND to IO"]],
+        "c_j_pf": 0.5,
+        "notes": "DQA package with connector-side IOs on 1, 2, 4, 5 and system-side IOs on 10, 9, 7, 6, "
+                 "GND 3 and 8. TI: tying 1-10, 2-9, 4-7, 5-6 together (through routing) reduces its "
+                 "clamping performance; the system side sees 8 V at 8 kV contact when split. The generic "
+                 "model is the intrinsic (connector-side) clamp only. R_DYN 0.5 ohm (100 ns TLP). IEC "
+                 "61000-4-2 12 kV contact. Snapback trigger overshoot not modeled.",
+    },
+    "ESD8004": {
+        "manufacturer": "onsemi",
+        "datasheet": "https://www.onsemi.com/download/data-sheet/pdf/esd8004-d.pdf",
+        "revision": "ESD8004/D Rev. 8, March 2025",
+        "topology": "tvs-bi",
+        "pins": {"1": "io:1", "2": "io:2", "3": "gnd", "4": "io:3", "5": "io:4", "8": "gnd"},
+        "v_br_v": 1.19, "v_br_basis": "holding voltage after snapback (V_BR 5.5-7.0 V is before it)",
+        "i_t_ma": 25.0,
+        "v_c_points": [[8.0, 4.9, "TLP, IEC level 2 equivalent, IO to GND"],
+                       [16.0, 8.0, "TLP, IEC level 4 equivalent, IO to GND"]],
+        "c_j_pf": 0.30,
+        "notes": "UDFN10 2.5 x 1 mm, IO 1, 2, 4, 5; GND 3, 8; NC 6, 7, 9, 10 (flow-through). Deep "
+                 "snapback: holds at 1.19 V (25 mA). -4.5 V at -8 A and -8.0 V at -16 A TLP. R_DYN 0.40 "
+                 "ohm IO to GND, 0.45 GND to IO. IEC 61000-4-2 15 kV contact. Modeled from the holding "
+                 "voltage; the trigger overshoot (V_BR 5.5-7 V) in the first nanosecond is not modeled.",
     },
     "BAT54S": {
         "manufacturer": "Nexperia",
