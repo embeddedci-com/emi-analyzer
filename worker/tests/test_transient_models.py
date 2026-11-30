@@ -415,13 +415,29 @@ def test_a_load_switch_output_is_a_power_pin_rated_to_6v(value):
     assert not parts.pin_model("U69", value, "3", 3.3).known  # ISET: not in the table
 
 
+def test_an_stm32h563_ft_pin_is_5v_tolerant_with_no_diode_to_vdd():
+    ft = parts.pin_model("U5", "STM32H563ZGT6", "105", 3.3)  # PA13 (SWDIO)
+    assert ft.known and ft.kind == "hv-input" and ft.pin == "PA13"
+    assert not ft.supply_diode and ft.gnd_diode
+    assert (ft.abs_min_v, ft.abs_max_v, ft.c_pf, ft.hbm_v) == (-0.3, 6.0, 5.0, 2000)
+    nrst = parts.pin_model("U5", "STM32H563ZGT6", "25", 3.3)
+    assert nrst.pin == "NRST" and nrst.abs_max_v == 4.0 and not nrst.supply_diode
+    assert not parts.pin_model("U5", "STM32H563ZGT6", "1", 3.3).known  # not listed: generic
+
+
+def test_an_ice40up5k_bank_pin_is_clamped_to_vccio_and_has_no_hbm_rating():
+    pin = parts.pin_model("U1", "ICE40UP5K-SG48ITR", "13", 3.3)
+    assert pin.known and pin.kind == "cmos" and pin.supply_diode and pin.gnd_diode
+    assert (pin.abs_min_v, pin.abs_max_v, pin.c_pf, pin.hbm_v) == (-0.5, 3.6, 6.0, None)
+
+
 def test_a_part_rated_far_below_ground_gets_no_ground_diode():
     assert not parts.pin_model("U27", "TPS259470ARPWR", "5", 5.0).gnd_diode  # IN: -15 V
     assert parts.pin_model("U27", "TPS259470ARPWR", "6", 5.0).gnd_diode  # OUT: -0.3 V
 
 
 def test_an_unknown_part_falls_back_to_the_generic_pin_and_says_so():
-    pin = parts.pin_model("U5", "STM32H563ZGT6", "25", 3.3)
+    pin = parts.pin_model("U5", "GD32F303CCT6", "25", 3.3)
     assert pin.kind == "cmos" and pin.supply_diode and pin.gnd_diode and not pin.known
     assert pin.abs_max_v == 3.6
     assert any("not in the IC pin table" in a for a in pin.assumptions)

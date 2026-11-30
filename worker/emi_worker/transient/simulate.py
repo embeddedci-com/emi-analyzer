@@ -359,7 +359,9 @@ def _margin(vp: np.ndarray, ip: np.ndarray, t: np.ndarray, pin: parts.PinModel, 
         out["pin_status"] = "within_rating" if out["q_ratio"] <= 1.0 else "beyond_rating"
         out["rating_basis"] = f"charge against HBM {pin.hbm_v:g} V (100 pF)"
     else:
+        # Past a datasheet's absolute maximum, with no ESD rating to judge the charge against.
         out["pin_status"] = "unrated"
+        out["rating_basis"] = "past its absolute maximum; the datasheet states no ESD rating"
     return out
 
 
