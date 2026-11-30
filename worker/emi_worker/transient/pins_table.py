@@ -19,6 +19,8 @@ Entry fields:
       pins         package pin number -> datasheet pin name
       kind         "cmos" | "hv-input" | "bus" | "switch" | "power" (see parts.PIN_KINDS)
       abs_min_v, abs_max_v   absolute maximum ratings for the pin, to ground
+      abs_max_above_supply_v  for a limit that follows the rail ("(V+) + 0.5 V"): the upper limit
+                   is the pin's supply plus this, used when abs_max_v is absent
       c_pf         pin capacitance, when stated (the generic 5 pF otherwise)
       hbm_v        a pin-specific HBM rating (CAN bus pins), overriding the part's
       iec_contact_kv   a system-level contact discharge rating for the pin itself, in kV
@@ -172,6 +174,37 @@ PINS: dict[str, dict] = {
                 "kind": "power",
                 "abs_min_v": -0.3, "abs_max_v": 28.0,
                 "notes": "OUT -0.3 to min(28, VIN + 21) V; -0.8 V allowed for under 1 us. HBM 2 kV.",
+            },
+        ],
+    },
+    "OPA2992": {
+        "manufacturer": "Texas Instruments",
+        "datasheet": "https://www.ti.com/lit/ds/symlink/opa2992.pdf",
+        "revision": "SBOSA10F, revised March 2024",
+        "package": "D (SOIC-8), dual",
+        "hbm_v": 2500,
+        "groups": [
+            {
+                "pins": {"3": "IN1+", "2": "IN1-", "5": "IN2+", "6": "IN2-"},
+                "kind": "cmos",
+                "abs_min_v": -0.5, "abs_max_above_supply_v": 0.5,
+                "c_pf": 1.0,
+                "notes": "Section 5.1: signal input pins (V-) - 0.5 to (V+) + 0.5 V, 10 mA; note 3: input "
+                         "pins are diode-clamped to the power-supply rails, and inputs that swing more than "
+                         "0.5 V beyond the rails must be current limited to 10 mA. The limits follow the "
+                         "rails: the upper limit is set as supply + 0.5 V at the pin's positive supply, and the "
+                         "lower as -0.5 V to ground, which is conservative on a split supply (V- below "
+                         "ground allows more). "
+                         "HBM 2.5 kV, CDM 1.5 kV (5.2). Common-mode input impedance 6 TOhm || 1 pF, "
+                         "differential 100 MOhm || 9 pF (5.7).",
+            },
+            {
+                "pins": {"1": "OUT1", "7": "OUT2"},
+                "kind": "cmos",
+                "abs_min_v": -0.5, "abs_max_above_supply_v": 0.5,
+                "notes": "Outputs: section 5.1 gives only 'output short-circuit: continuous' and no voltage "
+                         "limit or clamp structure; modeled like the inputs (diodes to the rails), which is "
+                         "an assumption, with the inputs' rail-relative limits. HBM 2.5 kV applies to all pins.",
             },
         ],
     },

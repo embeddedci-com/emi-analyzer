@@ -343,7 +343,13 @@ def pin_model(ref: str, value: str, number: str, supply_v: float,
     for group in entry["groups"]:
         if number in group["pins"]:
             base = PinModel(part=part, pin=group["pins"][number], source=source, hbm_v=entry.get("hbm_v"))
-            return _shaped(group["kind"], group, base)
+            m = _shaped(group["kind"], group, base)
+            if group.get("abs_max_above_supply_v") is not None and m.abs_max_v is None:
+                # Limits that follow the rail ("(V+) + 0.5 V"): taken at the supply the pin sits on.
+                m.abs_max_v = round(supply_v + float(group["abs_max_above_supply_v"]), 2)
+                m.assumptions.append(f"absolute maximum is supply + {group['abs_max_above_supply_v']:g} V, "
+                                     f"taken at the pin's {supply_v:g} V supply")
+            return m
     return _generic(part, number, supply_v, f"pin {number} of {part} is not in the IC pin table")
 
 
