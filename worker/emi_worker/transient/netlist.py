@@ -69,6 +69,9 @@ class Circuit:
     clamp: ClampInstance | None = None
     lead: Segment | None = None
     series_ohm: float | None = None
+    #: A resistor between the clamp's line and the IC: the IC stub ends at it, the tail follows.
+    ic_series_ohm: float | None = None
+    ic_tail: Segment | None = None
     #: Where the IC stub starts: at the branch point, or at a feed-through clamp's far pin.
     ic_from_through: bool = False
     has_ic: bool = True
@@ -227,7 +230,13 @@ def circuit_lines(c: Circuit, samples: list[tuple[float, float]]) -> list[str]:
         start = branch
         if c.ic_from_through and c.clamp is not None:
             start = through if "through" in c.clamp.roles else f"{k}_d"
-        _line(out, k, "is", start, f"{k}_u", c.ic_stub, c.via_nh)
+        if c.ic_series_ohm is not None:
+            _line(out, k, "is", start, f"{k}_ra", c.ic_stub, c.via_nh)
+            out.append(f"R{k}_ser2 {k}_ra {k}_rb {max(c.ic_series_ohm, 1e-3):.6g}")
+            out.append(f"R{k}_ser2g {k}_rb 0 1e9")
+            _line(out, k, "it", f"{k}_rb", f"{k}_u", c.ic_tail, c.via_nh)
+        else:
+            _line(out, k, "is", start, f"{k}_u", c.ic_stub, c.via_nh)
         pin = c.pin or parts.PinModel()
         out += [
             f"V{k}_pin {k}_u {k}_up 0",

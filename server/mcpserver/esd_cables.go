@@ -120,8 +120,9 @@ type transientDoc struct {
 			Model string `json:"model"`
 		} `json:"clamp"`
 		Series *struct {
-			Ref string  `json:"ref"`
-			Ohm float64 `json:"ohm"`
+			Ref      string  `json:"ref"`
+			Ohm      float64 `json:"ohm"`
+			Position string  `json:"position"`
 		} `json:"series_resistor"`
 		IC *struct {
 			Ref     string  `json:"ref"`
@@ -215,7 +216,11 @@ func (s *Server) esd(ctx context.Context, _ *mcpRequest, in esdIn) (*mcpResult, 
 			e.Layout = strings.Join(parts, ", ")
 		}
 		if l.Series != nil {
-			e.Clamp = strings.TrimSpace(e.Clamp + fmt.Sprintf("; series %s %g ohm", l.Series.Ref, l.Series.Ohm))
+			where := ""
+			if l.Series.Position == "after_clamp" {
+				where = " after the clamp"
+			}
+			e.Clamp = strings.TrimSpace(e.Clamp + fmt.Sprintf("; series %s %g ohm%s", l.Series.Ref, l.Series.Ohm, where))
 		}
 		if l.IC != nil {
 			e.IC = fmt.Sprintf("%s.%s (%g V supply)", l.IC.Ref, l.IC.Pad, l.IC.SupplyV)

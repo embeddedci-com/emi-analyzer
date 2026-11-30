@@ -121,6 +121,7 @@ def _circuits(line: ExposedLine, clamp: ResolvedClamp | None, reference: Resolve
     through = line.through_pad is not None
     base = dict(via_nh=line.via_nh, lead=line.lead,
                 series_ohm=line.series_resistor[1] if line.series_resistor else None,
+                ic_series_ohm=line.series_after[1] if line.series_after else None, ic_tail=line.ic_tail,
                 has_ic=has_ic, supply_v=line.ic_supply_v, ic_from_through=through,
                 net_c_nf=line.net_c_nf, pin=pin)
     variants: list[tuple[str, dict]] = []
@@ -370,6 +371,9 @@ def simulate(lines: list[ExposedLine], level: int, polarities: list[int], vendor
         clamp = resolve_clamp(line, vendor, defined) if line.clamp_ref else None
         pin = resolve_pin(line, pin_overrides)
         x, y = transform.pt(line.connector_pad.x, line.connector_pad.y)
+        resistors = [{"ref": r[0], "ohm": r[1], "position": position}
+                     for r, position in ((line.series_resistor, "before_clamp"), (line.series_after, "after_clamp"))
+                     if r is not None]
         entry = {
             "net": line.net,
             "connector": {"ref": line.connector, "pad": line.connector_pad.number},
@@ -378,8 +382,8 @@ def simulate(lines: list[ExposedLine], level: int, polarities: list[int], vendor
                 "ref": line.clamp_ref, "pad": line.clamp_pad.number, "part": line.clamp_part,
                 "model": clamp.kind, "source": clamp.source, "assumptions": clamp.assumptions,
             },
-            "series_resistor": None if line.series_resistor is None else {
-                "ref": line.series_resistor[0], "ohm": line.series_resistor[1]},
+            "series_resistor": resistors[0] if resistors else None,
+            "series_resistors": resistors,
             "through": None if line.through_pad is None else {"ref": line.through_pad.ref, "pad": line.through_pad.number},
             "ic": None if line.ic_pad is None else {"ref": line.ic_pad.ref, "pad": line.ic_pad.number,
                                                      "part": line.ic_pad.value,
@@ -391,6 +395,7 @@ def simulate(lines: list[ExposedLine], level: int, polarities: list[int], vendor
                 "clamp_stub": line.tree.clamp_stub.as_dict() if line.tree.clamp_stub else None,
                 "ic_stub": line.tree.ic_stub.as_dict() if line.tree.ic_stub else None,
                 "lead": line.lead.as_dict() if line.lead else None,
+                "ic_tail": line.ic_tail.as_dict() if line.ic_tail else None,
                 "clamp_ground_mm": round(line.ground_gap_mm, 2),
                 "clamp_ground_nh": round(line.ground_nh, 3),
                 "via_nh": round(line.via_nh, 3),

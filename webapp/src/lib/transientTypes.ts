@@ -98,7 +98,9 @@ export interface TransientLine {
     source: string
     assumptions: string[]
   }
-  series_resistor: null | { ref: string; ohm: number }
+  series_resistor: null | TransientSeriesResistor
+  /** Every series resistor on the line; older results have only series_resistor. */
+  series_resistors?: TransientSeriesResistor[]
   through: null | { ref: string; pad: string }
   ic: null | {
     ref: string
@@ -158,4 +160,11 @@ export interface TransientDoc {
   models: TransientModelResult[]
   assumptions: string[]
   notes: string[]
+}
+
+export interface TransientSeriesResistor {
+  ref: string
+  ohm: number
+  /** Missing on results from before the position was reported: those are before the clamp. */
+  position?: 'before_clamp' | 'after_clamp'
 }

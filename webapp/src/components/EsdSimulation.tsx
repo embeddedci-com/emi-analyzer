@@ -339,10 +339,14 @@ function LineItem({
     return `${what} lowers the pin's peak from ${fmtV(from)} to ${fmtV(to)}.`
   })()
 
+  const resistors = line.series_resistors ?? (line.series_resistor ? [line.series_resistor] : [])
+  const resistor = (where: 'before_clamp' | 'after_clamp') =>
+    resistors.filter((r) => (r.position ?? 'before_clamp') === where).map((r) => `${r.ref} (${r.ohm} Ω)`)
   const path = [
     line.connector.ref,
-    line.series_resistor ? `${line.series_resistor.ref} (${line.series_resistor.ohm} Ω)` : null,
+    ...resistor('before_clamp'),
     line.clamp ? line.clamp.ref : 'no clamp',
+    ...resistor('after_clamp'),
     line.ic ? line.ic.ref : 'no IC',
   ].filter(Boolean).join(' → ')
 
