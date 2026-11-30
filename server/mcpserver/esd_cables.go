@@ -68,10 +68,12 @@ func (s *Server) runOf(ctx context.Context, c *emiclient.Client, t target, kind 
 
 type runESDIn struct {
 	target
-	Level    int      `json:"level,omitempty" jsonschema:"IEC 61000-4-2 contact level: 1, 2, 3 or 4 (2, 4, 6, 8 kV); default 4"`
-	Polarity string   `json:"polarity,omitempty" jsonschema:"both (default), positive or negative"`
-	Lines    []string `json:"lines,omitempty" jsonschema:"only these nets; default every line that leaves the board through a connector"`
-	WaitS    int      `json:"wait_s,omitempty" jsonschema:"seconds to wait for it to finish (max 600)"`
+	Level     int                       `json:"level,omitempty" jsonschema:"IEC 61000-4-2 contact level: 1, 2, 3 or 4 (2, 4, 6, 8 kV); default 4"`
+	Polarity  string                    `json:"polarity,omitempty" jsonschema:"both (default), positive or negative"`
+	Lines     []string                  `json:"lines,omitempty" jsonschema:"only these nets; default every line that leaves the board through a connector"`
+	WhatIf    []emi.TransientWhatIf     `json:"what_if,omitempty" jsonschema:"up to 6 extra variants per line: clamp (another part from the datasheet clamp table), series_ohm (a resistor before the IC pin, replacing one after the clamp), or both; lines (net names or globs, default all); label"`
+	PinModels map[string]map[string]any `json:"pin_models,omitempty" jsonschema:"IC pins the datasheet table lacks, keyed by reference or part value: kind (cmos, hv-input, bus, switch, power), pins, abs_min_v, abs_max_v, c_pf, hbm_v, gnd_diode"`
+	WaitS     int                       `json:"wait_s,omitempty" jsonschema:"seconds to wait for it to finish (max 600)"`
 }
 
 type startedOut struct {
@@ -89,6 +91,12 @@ func (s *Server) runESD(ctx context.Context, req *mcpRequest, in runESDIn) (*mcp
 		return nil, startedOut{}, err
 	}
 	params := map[string]any{"level": in.Level, "polarity": in.Polarity, "lines": in.Lines}
+	if len(in.WhatIf) > 0 {
+		params["what_if"] = in.WhatIf
+	}
+	if len(in.PinModels) > 0 {
+		params["pin_models"] = in.PinModels
+	}
 	if in.Level == 0 {
 		params["level"] = 4
 	}
@@ -141,6 +149,9 @@ type transientDoc struct {
 		Error    string   `json:"error"`
 		Variants []struct {
 			ID         string   `json:"id"`
+			Label      string   `json:"label"`
+			PinStatus  string   `json:"pin_status"`
+			QRatio     *float64 `json:"q_ratio"`
 			VPin       *float64 `json:"v_pin_peak_v"`
 			VClamp     *float64 `json:"v_clamp_peak_v"`
 			VConnector float64  `json:"v_connector_peak_v"`
@@ -159,6 +170,8 @@ type esdLine struct {
 	OverPinV  float64  `json:"over_supply_v,omitempty" jsonschema:"how far the IC pin peak exceeds its supply rail"`
 	AtConn    string   `json:"clamp_at_connector,omitempty" jsonschema:"the same with the clamp moved to the connector: how much placement matters"`
 	Layout    string   `json:"layout,omitempty" jsonschema:"clamp stub and ground path as laid out"`
+	PinStatus string   `json:"pin_status,omitempty" jsonschema:"as laid out, against the IC pin's datasheet rating: within_rating, beyond_rating or unrated; with the charge into the pin over its HBM rating"`
+	WhatIf    []string `json:"what_if,omitempty" jsonschema:"each what-if variant of the run: its pin peak, verdict and charge ratio"`
 	Unclamped bool     `json:"unclamped,omitempty"`
 	Notes     []string `json:"notes,omitempty"`
 	Error     string   `json:"error,omitempty"`
@@ -240,6 +253,16 @@ func (s *Server) esd(ctx context.Context, _ *mcpRequest, in esdIn) (*mcpResult, 
 			case "clamp_at_connector":
 				e.AtConn = fmt.Sprintf("%.0f V at the %s", p, where)
 			}
+			if v.ID == "as_laid_out" && v.PinStatus != "" {
+				e.PinStatus = verdict(v.PinStatus, v.QRatio)
+			}
+			if strings.HasPrefix(v.ID, "what_if_") {
+				w := fmt.Sprintf("%s: %.0f V at the %s", v.Label, p, where)
+				if v.PinStatus != "" {
+					w += ", " + verdict(v.PinStatus, v.QRatio)
+				}
+				e.WhatIf = append(e.WhatIf, w)
+			}
 		}
 		if e.Unclamped {
 			out.Unclamped++
@@ -260,6 +283,13 @@ func (s *Server) esd(ctx context.Context, _ *mcpRequest, in esdIn) (*mcpResult, 
 		out.Worst = append(out.Worst, x.l)
 	}
 	return nil, out, nil
+}
+
+func verdict(status string, q *float64) string {
+	if q == nil {
+		return status
+	}
+	return fmt.Sprintf("%s (charge %.2fx HBM)", status, *q)
 }
 
 // peak is the voltage the ESD panel shows for a variant, and where it was measured (same

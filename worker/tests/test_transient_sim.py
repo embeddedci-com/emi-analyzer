@@ -355,3 +355,39 @@ def test_a_can_pin_rated_for_8_kv_contact_is_within_it_at_8_kv():
 def test_a_generic_pin_has_margins_but_no_verdict():
     laid = _pin_run(_hv_line(with_clamp=False), "MYSTERY-IC", "9")["as_laid_out"]
     assert laid["pin_status"] == "unrated" and "v_margin_v" in laid and "q_ratio" not in laid
+
+
+# ---- what-if variants ------------------------------------------------------------------------
+
+def _simulate_with(line, what_if):
+    reference = simulate.reference_clamp()
+    defined: dict = {}
+    clamp = simulate.resolve_clamp(line, {}, defined) if line.clamp_ref else None
+    out = simulate.simulate_line(line, clamp, reference, 2, [1, -1], classify_net,
+                                 what_ifs=simulate.what_ifs_from(what_if, defined))
+    return {v["id"]: v for v in out["variants"]}
+
+
+def test_a_series_resistor_before_the_pin_lowers_what_the_pin_takes():
+    variants = _simulate_with(_line(clamp_stub_mm=1.0), [{"series_ohm": 10}])
+    assert variants["what_if_1"]["label"] == "What if: 10 ohm before the IC"
+    assert abs(variants["what_if_1"]["i_pin_peak_a"]) < abs(variants["as_laid_out"]["i_pin_peak_a"]) / 2
+
+
+def test_a_lower_clamping_part_swapped_in_lowers_the_pin_voltage():
+    line = _line(clamp_stub_mm=1.0)
+    line.clamp_part = "PESD5V0S1BA"  # 35 pF, 14 V at 12 A
+    variants = _simulate_with(line, [{"clamp": "ESD8004", "label": "ESD8004"}])
+    assert variants["what_if_1"]["label"] == "ESD8004"
+    assert abs(variants["what_if_1"]["v_pin_peak_v"]) < abs(variants["as_laid_out"]["v_pin_peak_v"])
+
+
+def test_a_what_if_clamp_on_an_unprotected_line_goes_at_the_connector():
+    variants = _simulate_with(_line(0.0, with_clamp=False), [{"clamp": "TPD4E05U06"}])
+    assert set(variants) == {"as_laid_out", "reference_clamp", "what_if_1"}
+    assert abs(variants["what_if_1"]["i_pin_peak_a"]) < abs(variants["as_laid_out"]["i_pin_peak_a"])
+
+
+def test_a_what_if_for_other_lines_adds_nothing():
+    variants = _simulate_with(_line(clamp_stub_mm=1.0), [{"series_ohm": 10, "lines": ["/USB*"]}])
+    assert "what_if_1" not in variants

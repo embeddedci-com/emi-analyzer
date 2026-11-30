@@ -89,6 +89,10 @@ def run_transient(ctx: StageContext) -> StageResult:
         raise StageError("this worker has no ngspice, so it cannot run a transient simulation")
     level, polarities, only, model_entries = _params(ctx)
     pin_overrides = _pin_overrides(ctx)
+    try:
+        what_ifs = tsim.what_ifs_from(ctx.params.get("what_if"))
+    except ValueError as exc:
+        raise StageError(str(exc)) from exc
 
     ctx.progress("fetch", 3, "fetching the board")
     info = ctx.client.run_input(ctx.token)
@@ -157,7 +161,7 @@ def run_transient(ctx: StageContext) -> StageResult:
 
     result = tsim.simulate(found, level, polarities, vendor, rctx.transform, classify_net,
                            progress=progress, check_stop=ctx.check_stop, pin_overrides=pin_overrides,
-                           not_simulated=not_simulated)
+                           not_simulated=not_simulated, what_ifs=what_ifs)
     result["assumptions"] = ASSUMPTIONS
     result["notes"] = notes
     if not found:

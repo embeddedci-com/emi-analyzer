@@ -37,6 +37,8 @@ export type TransientVariantId =
   | 'clamp_at_connector'
   | 'ideal_ground'
   | 'reference_clamp'
+  /** A run's what-if variants: what_if_1, what_if_2, ... (see TransientResult.what_if). */
+  | `what_if_${number}`
 
 export interface TransientVariant {
   id: TransientVariantId
@@ -158,6 +160,14 @@ export interface TransientDoc {
   /** Connector pads a cable cannot reach (format 2). */
   not_simulated?: { net: string; connector: { ref: string; pad: string }; reason: string }[]
   models: TransientModelResult[]
+  /** What-if variants the run asked for (format 3). */
+  what_if?: {
+    id: string
+    label: string
+    lines: string[]
+    clamp: { part: string; source: string; assumptions: string[] } | null
+    series_ohm: number | null
+  }[]
   assumptions: string[]
   notes: string[]
 }

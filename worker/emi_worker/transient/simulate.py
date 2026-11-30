@@ -3,11 +3,16 @@
 For a protected line there are three circuits: as laid out, the clamp moved to the connector,
 and the clamp's ground ideal. For an unprotected line: as laid out, and an illustrative clamp at
 the connector. The difference between them is the result; the absolute volts are estimates.
+
+A run can add what-if variants (``what_if``): the same line with another clamp from the
+datasheet table, a series resistor before the IC pin, or both, so that a part swap or a
+resistor value can be compared on the board's own geometry without editing the layout.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import fnmatch
 import logging
 from dataclasses import dataclass, field
 
@@ -21,7 +26,8 @@ from .netlist import GENERATOR_OHM, Circuit, ClampInstance, build
 log = logging.getLogger(__name__)
 
 #: 2: IC pin models with ratings (ic.pin_model, v_margin_v ...), not_simulated.
-FORMAT_VERSION = 2
+#: 3: what-if variants (top-level what_if, variants with ids what_if_N).
+FORMAT_VERSION = 3
 END_S = 60e-9  # the standard measures to 60 ns after the 10 % crossing
 OUTPUT_STEP_S = 5e-12
 MAX_STEP_S = 2e-12
@@ -40,6 +46,10 @@ VARIANT_LABELS = {
     "reference_clamp": "With a clamp at the connector",
 }
 
+#: At most this many what-if variants per run: each adds a full circuit per line and polarity.
+MAX_WHAT_IFS = 6
+MAX_SERIES_OHM = 10_000.0
+
 # numpy 2 renamed trapz.
 _integrate = getattr(np, "trapezoid", None) or np.trapz
 
@@ -54,6 +64,78 @@ class ResolvedClamp:
     source: str
     assumptions: list[str] = field(default_factory=list)
     vendor: VendorModel | None = None
+
+
+@dataclass
+class WhatIf:
+    """One what-if variant: another clamp, a series resistor before the IC pin, or both."""
+
+    id: str
+    label: str
+    lines: list[str] = field(default_factory=list)
+    clamp: ResolvedClamp | None = None
+    series_ohm: float | None = None
+
+    def applies(self, net: str) -> bool:
+        return not self.lines or any(net == p or fnmatch.fnmatchcase(net, p) for p in self.lines)
+
+    def as_dict(self) -> dict:
+        return {"id": self.id, "label": self.label, "lines": list(self.lines),
+                "clamp": None if self.clamp is None else {"part": self.clamp.part, "source": self.clamp.source,
+                                                          "assumptions": list(self.clamp.assumptions)},
+                "series_ohm": self.series_ohm}
+
+
+def what_ifs_from(raw, defined: dict[str, "ResolvedClamp"] | None = None) -> list[WhatIf]:
+    """Parse the run's ``what_if`` list. Raises ValueError with a message for the user.
+
+    Each entry: ``clamp`` (a part in the datasheet table), ``series_ohm`` (a resistor between
+    the clamp and the IC pin, replacing one that is there), at least one of the two; ``lines``
+    (net names or globs, default every line); ``label``.
+    """
+    if raw in (None, []):
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("what_if must be a list of variants")
+    if len(raw) > MAX_WHAT_IFS:
+        raise ValueError(f"at most {MAX_WHAT_IFS} what-if variants per run")
+    defined = {} if defined is None else defined
+    out = []
+    for i, entry in enumerate(raw, 1):
+        where = f"what_if {i}"
+        if not isinstance(entry, dict):
+            raise ValueError(f"{where} must be an object")
+        part = str(entry.get("clamp") or "").strip()
+        series = entry.get("series_ohm")
+        if not part and series is None:
+            raise ValueError(f"{where}: give a clamp, a series_ohm or both")
+        clamp = None
+        if part:
+            spec = parts.lookup(part)
+            if spec is None:
+                raise ValueError(f"{where}: {part} is not in the clamp datasheet table")
+            name = parts.safe_name(spec.part)
+            if name not in defined:
+                text, pins = parts.clamp_subckt(spec, name)
+                defined[name] = ResolvedClamp("table", spec.part, name, text, pins, spec.source,
+                                              assumptions=list(spec.assumptions))
+            clamp = defined[name]
+        if series is not None:
+            try:
+                series = float(series)
+            except (TypeError, ValueError):
+                raise ValueError(f"{where}: series_ohm must be a number") from None
+            if not 0.0 <= series <= MAX_SERIES_OHM:
+                raise ValueError(f"{where}: series_ohm must be 0 to {MAX_SERIES_OHM:g} ohm")
+        lines = entry.get("lines") or []
+        if not isinstance(lines, list) or not all(isinstance(n, str) and n for n in lines):
+            raise ValueError(f"{where}: lines must be a list of net names")
+        auto = " + ".join(x for x in (clamp.part if clamp else "",
+                                      f"{series:g} ohm before the IC" if series is not None else "") if x)
+        label = str(entry.get("label") or f"What if: {auto}")[:80]
+        out.append(WhatIf(id=f"what_if_{i}", label=label, lines=[str(n) for n in lines],
+                          clamp=clamp, series_ohm=series))
+    return out
 
 
 def _like(template: Segment | None, length: float, vias: int = 0) -> Segment:
@@ -114,8 +196,39 @@ def resolve_pin(line: ExposedLine, overrides: dict | None = None) -> parts.PinMo
     return parts.pin_model(line.ic_pad.ref, line.ic_pad.value, line.ic_pad.number, line.ic_supply_v, overrides)
 
 
+def _what_if_fields(line: ExposedLine, w: WhatIf, laid: dict | None, kind_of) -> dict | None:
+    """A what-if variant's circuit fields, or None when it changes nothing on this line."""
+    has_ic = line.ic_pad is not None
+    series = w.series_ohm if has_ic else None
+    if w.clamp is None and series is None:
+        return None
+    if laid is not None:
+        fields = dict(laid)
+        if w.clamp is not None:
+            fields["clamp"] = _instance(line, w.clamp, kind_of)
+    elif w.clamp is not None:
+        if not has_ic:
+            return None
+        # An unprotected line gets the clamp where the reference clamp goes: at the connector.
+        tree = line.tree
+        full = tree.ic_path or tree.trunk
+        fields = dict(trunk=_like(full, 0.0), clamp_stub=_like(full, MOVED_CLAMP_STUB_MM),
+                      ic_stub=_like(full, full.length_mm, full.vias), ground_nh=line.via_nh,
+                      clamp=ClampInstance(subckt=w.clamp.subckt,
+                                          roles=["nc" if p == "rail" else p for p in w.clamp.pins]),
+                      ic_from_through=False)
+    else:
+        fields = dict(trunk=line.tree.trunk, clamp_stub=None, ic_stub=line.tree.ic_stub, ground_nh=0.0, clamp=None)
+    if series is not None:
+        # Replaces a resistor already after the clamp; otherwise it sits at the IC pin, at the
+        # end of the routed path, where the whole stub is still in front of it.
+        fields["ic_series_ohm"] = series
+    return fields
+
+
 def _circuits(line: ExposedLine, clamp: ResolvedClamp | None, reference: ResolvedClamp, kind_of,
-              polarities: list[int], pin: parts.PinModel | None = None) -> list[tuple[str, Circuit]]:
+              polarities: list[int], pin: parts.PinModel | None = None,
+              what_ifs: list[WhatIf] | tuple = ()) -> list[tuple[str, Circuit]]:
     tree = line.tree
     has_ic = line.ic_pad is not None
     through = line.through_pad is not None
@@ -151,6 +264,14 @@ def _circuits(line: ExposedLine, clamp: ResolvedClamp | None, reference: Resolve
                 trunk=_like(full, 0.0), clamp_stub=_like(full, MOVED_CLAMP_STUB_MM),
                 ic_stub=_like(full, full.length_mm, full.vias),
                 ground_nh=line.via_nh, clamp=_reference_instance(reference), ic_from_through=False)))
+
+    laid_fields = next((f for v, f in variants if v == "as_laid_out"), None) if clamp is not None else None
+    for w in what_ifs:
+        if not w.applies(line.net):
+            continue
+        fields = _what_if_fields(line, w, laid_fields, kind_of)
+        if fields is not None:
+            variants.append((w.id, fields))
 
     out = []
     n = 0
@@ -274,18 +395,18 @@ def _metrics(result: ngspice.Waveforms, circuit: Circuit, source_peak_a: float, 
 
 
 def simulate_line(line: ExposedLine, clamp: ResolvedClamp | None, reference: ResolvedClamp, level: int,
-                  polarities: list[int], kind_of, pin: parts.PinModel | None = None) -> dict:
+                  polarities: list[int], kind_of, pin: parts.PinModel | None = None,
+                  what_ifs: list[WhatIf] | tuple = ()) -> dict:
     spec = waveforms.CONTACT_LEVELS[level]
     samples = waveforms.esd_samples(spec.kv, end_s=END_S)
     if pin is None:
         pin = resolve_pin(line)
-    circuits = _circuits(line, clamp, reference, kind_of, polarities, pin)
-    definitions = []
-    if clamp is not None:
-        definitions.append(clamp.definition)
-    uses_reference = any(c.clamp is not None and c.clamp.subckt == reference.subckt for _, c in circuits)
-    if uses_reference and (clamp is None or clamp.subckt != reference.subckt):
-        definitions.append(reference.definition)
+    circuits = _circuits(line, clamp, reference, kind_of, polarities, pin, what_ifs)
+    # Every subcircuit a circuit uses, defined once.
+    known = {c.subckt: c.definition for c in (clamp, reference, *(w.clamp for w in what_ifs)) if c is not None}
+    used = {c.clamp.subckt for _, c in circuits if c.clamp is not None}
+    definitions = [known[name] for name in sorted(used) if name in known]
+    labels = {**VARIANT_LABELS, **{w.id: w.label for w in what_ifs}}
 
     # A pin whose ESD structure is unpublished gets a twin of every circuit with the structure
     # not conducting: the voltage the board's protection alone holds the pin to.
@@ -332,7 +453,7 @@ def simulate_line(line: ExposedLine, clamp: ResolvedClamp | None, reference: Res
     variants_out = []
     for variant, runs in by_variant.items():
         circuit, worst = max(runs, key=severity)
-        entry = {"id": variant, "label": VARIANT_LABELS[variant],
+        entry = {"id": variant, "label": labels[variant],
                  "worst_polarity": "positive" if circuit.polarity > 0 else "negative", **worst}
         vecs = circuit.vectors()
         if "v_pin" in vecs:
@@ -357,7 +478,7 @@ def reference_clamp() -> ResolvedClamp:
 
 def simulate(lines: list[ExposedLine], level: int, polarities: list[int], vendor: dict[str, VendorModel],
              transform, kind_of, progress=None, check_stop=None, pin_overrides: dict | None = None,
-             not_simulated: list[dict] | None = None) -> dict:
+             not_simulated: list[dict] | None = None, what_ifs: list[WhatIf] | tuple = ()) -> dict:
     spec = waveforms.CONTACT_LEVELS[level]
     defined: dict[str, ResolvedClamp] = {}
     reference = reference_clamp()
@@ -404,7 +525,7 @@ def simulate(lines: list[ExposedLine], level: int, polarities: list[int], vendor
             "notes": list(line.notes),
         }
         try:
-            sim = simulate_line(line, clamp, reference, level, polarities, kind_of, pin)
+            sim = simulate_line(line, clamp, reference, level, polarities, kind_of, pin, what_ifs)
             note = sim.pop("pin_note", None)
             if note:
                 entry["notes"].append(note)
@@ -426,4 +547,5 @@ def simulate(lines: list[ExposedLine], level: int, polarities: list[int], vendor
         "lines": out_lines,
         "not_simulated": list(not_simulated or []),
         "models": [vm.as_dict() for vm in vendor.values()],
+        "what_if": [w.as_dict() for w in what_ifs],
     }

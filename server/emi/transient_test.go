@@ -85,3 +85,34 @@ func TestTransientParamsRejections(t *testing.T) {
 		})
 	}
 }
+
+func TestTransientParamsKeepPinModelsAndWhatIfs(t *testing.T) {
+	raw := json.RawMessage(`{"level":2,"pin_models":{"U3":{"kind":"hv-input","abs_max_v":40}},` +
+		`"what_if":[{"clamp":"ESD8004","series_ohm":2.2,"lines":["/USB/*"]},{"series_ohm":0,"label":"no R"}]}`)
+	p, err := validateTransientParams(context.Background(), raw, "org-1", fakeStat(nil))
+	if err != nil {
+		t.Fatalf("valid params rejected: %v", err)
+	}
+	b, _ := json.Marshal(p)
+	for _, want := range []string{`"pin_models":{"U3"`, `"clamp":"ESD8004"`, `"series_ohm":2.2`, `"series_ohm":0`, `"label":"no R"`} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("normalized params lost %s: %s", want, b)
+		}
+	}
+}
+
+func TestTransientWhatIfsAreBounded(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"what_if":[{}]}`:                         "give a clamp, a series_ohm or both",
+		`{"what_if":[{"series_ohm":-1}]}`:          "series_ohm must be 0 to",
+		`{"what_if":[{"series_ohm":1e6}]}`:         "series_ohm must be 0 to",
+		`{"what_if":[{"clamp":"A","lines":[""]}]}`: "line names",
+		`{"what_if":[{"clamp":"A"},{"clamp":"A"},{"clamp":"A"},{"clamp":"A"},{"clamp":"A"},{"clamp":"A"},{"clamp":"A"}]}`: "at most 6",
+		`{"pin_models":{"":{}}}`: "pin_models keys",
+	} {
+		_, err := validateTransientParams(context.Background(), json.RawMessage(raw), "org-1", fakeStat(nil))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: got %v, want %q", raw, err, want)
+		}
+	}
+}

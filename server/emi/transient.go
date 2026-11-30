@@ -29,6 +29,20 @@ type TransientParams struct {
 	Polarity string           `json:"polarity"`
 	Lines    []string         `json:"lines,omitempty"`
 	Models   []TransientModel `json:"models,omitempty"`
+	// PinModels says what an IC pin is when the worker's datasheet table lacks it, keyed by a
+	// reference ("U3") or a part value ("INA226"). The worker validates the fields.
+	PinModels map[string]map[string]any `json:"pin_models,omitempty"`
+	// WhatIf adds variants: another clamp from the worker's datasheet table, a series
+	// resistor before the IC pin, or both. The worker checks the part names.
+	WhatIf []TransientWhatIf `json:"what_if,omitempty"`
+}
+
+// TransientWhatIf is one what-if variant of a transient run.
+type TransientWhatIf struct {
+	Label     string   `json:"label,omitempty"`
+	Lines     []string `json:"lines,omitempty"`
+	Clamp     string   `json:"clamp,omitempty"`
+	SeriesOhm *float64 `json:"series_ohm,omitempty"`
 }
 
 const (
@@ -37,6 +51,9 @@ const (
 	maxTransientLines  = 200
 	maxModelBytes      = 2 << 20
 	maxModelPins       = 64
+	maxPinModels       = 50
+	maxWhatIfs         = 6
+	maxWhatIfSeriesOhm = 10000
 )
 
 // modelSuffixes are the names SPICE libraries are shipped under. A suffix proves nothing about
@@ -142,5 +159,53 @@ func validateTransientParams(ctx context.Context, raw json.RawMessage, orgID str
 		}
 		p.Models[i] = m
 	}
+	if err := validatePinModels(p.PinModels); err != nil {
+		return p, err
+	}
+	if err := validateWhatIfs(p.WhatIf); err != nil {
+		return p, err
+	}
 	return p, nil
+}
+
+func validatePinModels(m map[string]map[string]any) error {
+	if len(m) > maxPinModels {
+		return fmt.Errorf("at most %d pin models per run", maxPinModels)
+	}
+	for key, entry := range m {
+		if key == "" || len(key) > 100 {
+			return errors.New("pin_models keys must be a reference or part value of up to 100 characters")
+		}
+		if len(entry) > 20 {
+			return fmt.Errorf("pin_models[%q] has too many fields", key)
+		}
+	}
+	return nil
+}
+
+func validateWhatIfs(w []TransientWhatIf) error {
+	if len(w) > maxWhatIfs {
+		return fmt.Errorf("at most %d what-if variants per run", maxWhatIfs)
+	}
+	for i, v := range w {
+		where := fmt.Sprintf("what_if %d", i+1)
+		if strings.TrimSpace(v.Clamp) == "" && v.SeriesOhm == nil {
+			return fmt.Errorf("%s: give a clamp, a series_ohm or both", where)
+		}
+		if len(v.Clamp) > 100 || len(v.Label) > 80 {
+			return fmt.Errorf("%s: clamp must be up to 100 characters and label up to 80", where)
+		}
+		if v.SeriesOhm != nil && (*v.SeriesOhm < 0 || *v.SeriesOhm > maxWhatIfSeriesOhm) {
+			return fmt.Errorf("%s: series_ohm must be 0 to %d ohm", where, maxWhatIfSeriesOhm)
+		}
+		if len(v.Lines) > maxTransientLines {
+			return fmt.Errorf("%s: at most %d lines", where, maxTransientLines)
+		}
+		for _, l := range v.Lines {
+			if l == "" || len(l) > 200 {
+				return fmt.Errorf("%s: line names must be net names or globs of up to 200 characters", where)
+			}
+		}
+	}
+	return nil
 }

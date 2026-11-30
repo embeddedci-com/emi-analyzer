@@ -17,6 +17,12 @@ The KiCad plugin is versioned and released separately; see
   information. It checks every connector, not only those at the edge: on the BenchPod the DAC
   and ADC SPI clocks cross a ribbon between the two boards, 14 mm inside the outline, and the
   length-based `radiator` check never listed them. Net names with DIN or DOUT now count as fast.
+- ESD simulation: what-if variants (`what_if` run parameter, `run_esd` in MCP). Up to six
+  per run: another clamp from the datasheet table, a series resistor before the IC pin, or
+  both, on all lines or the ones named. Each is a variant beside "As laid out" with the same
+  margins, so a part swap or a resistor value is compared on the board's own routing.
+- MCP: `esd` shows each line's verdict against its IC pin's datasheet rating, with the charge
+  ratio, and the what-if variants.
 - MCP (experimental): the `decoupling` tool can return the supply impedance |Z| at an IC's
   supply pins, at the frequencies the agent asks for (`impedance_hz`) or on a default log grid
   (`impedance`), as laid out and with each recommended change applied. It is the same lumped
@@ -27,6 +33,9 @@ The KiCad plugin is versioned and released separately; see
 
 ### Fixed
 
+- The `pin_models` parameter of an ESD run (an IC pin the datasheet table lacks) was dropped by
+  the server's parameter check and never reached the worker; it is now kept, and `run_esd`
+  takes it.
 - Decoupling no longer treats a fully differential amplifier's VOCM input or an amplifier's
   power-down pin (PD#, SHDN) as a supply pin when they sit on a net named like a rail. On the
   BenchPod analog board the THS4551's VOCM on "2.05V" was reported as a supply with a 0.2 ohm
