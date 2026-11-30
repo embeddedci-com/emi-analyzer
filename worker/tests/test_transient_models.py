@@ -425,6 +425,15 @@ def test_an_opa2992_pin_is_clamped_to_its_rails_with_a_limit_that_follows_the_su
     assert not parts.pin_model("U51", "OPA2992IDR", "8", 14.0).known  # V+: not in the table
 
 
+def test_an_lsf0108_io_pin_is_7v_tolerant_with_no_diode_to_its_reference():
+    b1 = parts.pin_model("U65", "LSF0108BQ-Q100X", "18", 3.3)  # B1, the J1 side
+    assert b1.known and b1.kind == "switch" and b1.pin == "B1"
+    assert not b1.supply_diode and b1.gnd_diode
+    assert (b1.abs_min_v, b1.abs_max_v, b1.c_pf, b1.hbm_v) == (-0.5, 7.0, 5.3, 2000)
+    assert parts.pin_model("U66", "LSF0108BQ-Q100X", "3", 1.8).pin == "A1"
+    assert not parts.pin_model("U65", "LSF0108BQ-Q100X", "2", 3.3).known  # refA: not in the table
+
+
 def test_an_stm32h563_ft_pin_is_5v_tolerant_with_no_diode_to_vdd():
     ft = parts.pin_model("U5", "STM32H563ZGT6", "105", 3.3)  # PA13 (SWDIO)
     assert ft.known and ft.kind == "hv-input" and ft.pin == "PA13"

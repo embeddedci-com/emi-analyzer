@@ -177,6 +177,26 @@ PINS: dict[str, dict] = {
             },
         ],
     },
+    "LSF0108": {
+        "manufacturer": "Nexperia",
+        "datasheet": "https://assets.nexperia.com/documents/data-sheet/LSF0108_Q100.pdf",
+        "revision": "LSF0108-Q100 Rev. 3.1, 25 July 2024",
+        "package": "DHVQFN20 (SOT764-1) and TSSOP20 (SOT360-1), same pin numbers",
+        "hbm_v": 2000,
+        "groups": [{
+            "pins": {"3": "A1", "4": "A2", "5": "A3", "6": "A4", "7": "A5", "8": "A6", "9": "A7", "10": "A8",
+                     "18": "B1", "17": "B2", "16": "B3", "15": "B4", "14": "B5", "13": "B6", "12": "B7",
+                     "11": "B8"},
+            "kind": "switch",
+            "abs_min_v": -0.5, "abs_max_v": 7.0,
+            "c_pf": 5.3,
+            "notes": "Table 4: VI -0.5 to +7.0 V on refA, refB, An, Bn and EN, referenced to GND (not to "
+                     "the reference pins), so there is no diode to a supply; input clamping current -50 mA "
+                     "for VI < 0 V, so a junction from ground conducts. I/O channel current 128 mA max. "
+                     "Features: 5 V tolerant I/O, HBM JS-001 class 2 exceeds 2000 V, CDM exceeds 1000 V. "
+                     "Table 6: Cio(on) 5.3 pF typ, 12.5 pF max; Cio(off) 2.6 pF typ.",
+        }],
+    },
     "OPA2992": {
         "manufacturer": "Texas Instruments",
         "datasheet": "https://www.ti.com/lit/ds/symlink/opa2992.pdf",
