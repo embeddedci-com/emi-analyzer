@@ -910,7 +910,7 @@ from .stubs import check_test_point_stubs  # noqa: E402
 from .pairs import check_pair_coupling  # noqa: E402
 from .current import check_power_necks  # noqa: E402
 from .emc import (  # noqa: E402
-    check_connector_shield, check_esd_protection, check_input_filter, check_reset_filter,
+    check_connector_shield, check_esd_protection, check_fast_exit, check_input_filter, check_reset_filter,
     check_switch_node,
 )
 
@@ -937,6 +937,7 @@ RULES: list[tuple[str, Callable[[RuleContext], Iterator[Finding]]]] = [
     ("connector-shield", check_connector_shield),
     ("reset-filter", check_reset_filter),
     ("input-filter", check_input_filter),
+    ("fast-exit", check_fast_exit),
     ("switch-node", check_switch_node),
     ("power-neck", check_power_necks),
 ]

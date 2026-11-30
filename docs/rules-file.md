@@ -98,6 +98,10 @@ other setting in a group is ignored with a warning; set it under `rules` instead
   look at connectors within `edge_mm` of the outline, because a debug header in the middle of
   the board is not where a cable plugs in. Set `edge_mm: 0` to check every connector, or
   suppress an edge header you never expose by its nets (`net: "/SWD*"`).
+- **`fast-exit` checks every connector.** A ribbon between two boards sits inside the outline
+  and radiates as well as any cable, so `fast-exit` (clocks and fast buses crossing a
+  connector) uses `edge_mm: 0` by default and skips only pogo and test pads. It lists filtered
+  lines as information and unfiltered ones as warnings.
 - **EMC checks recognize parts by reference, value and footprint.** A clamp is a part number
   such as USBLC6, PESD, SRV05 or SMAJ on any reference, or a diode from the line to ground. A
   protection part the analyzer does not recognize is reported as missing. Suppress the net

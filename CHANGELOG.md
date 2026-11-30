@@ -11,6 +11,12 @@ The KiCad plugin is versioned and released separately; see
 
 ### Added
 
+- Rules: `fast-exit` lists clocks and fast bus lines (SPI, SDIO, ...) that leave the board
+  through a connector, with the series resistor, ferrite or capacitor found on the way and how
+  many pins away the nearest ground pin is. Unfiltered lines are warnings, filtered ones
+  information. It checks every connector, not only those at the edge: on the BenchPod the DAC
+  and ADC SPI clocks cross a ribbon between the two boards, 14 mm inside the outline, and the
+  length-based `radiator` check never listed them. Net names with DIN or DOUT now count as fast.
 - MCP (experimental): the `decoupling` tool can return the supply impedance |Z| at an IC's
   supply pins, at the frequencies the agent asks for (`impedance_hz`) or on a default log grid
   (`impedance`), as laid out and with each recommended change applied. It is the same lumped
