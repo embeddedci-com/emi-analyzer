@@ -87,6 +87,57 @@ PINS: dict[str, dict] = {
                      "current -50 mA below 0 V. Cio(ON) 6 pF max. HBM 2 kV, CDM 1.5 kV.",
         }],
     },
+    "STM32H563": {
+        "manufacturer": "STMicroelectronics",
+        "datasheet": "https://www.st.com/resource/en/datasheet/stm32h563zi.pdf",
+        "revision": "DS14258 Rev 6",
+        "package": "LQFP144 (STM32H563ZxT)",
+        "hbm_v": 2000,
+        "groups": [
+            {
+                "pins": {"10": "PF0", "11": "PF1", "77": "PD8", "78": "PD9", "82": "PD13", "105": "PA13",
+                         "109": "PA14", "119": "PD5", "122": "PD6", "26": "PC0", "28": "PC2"},
+                "kind": "hv-input",
+                "abs_min_v": -0.3, "abs_max_v": 6.0,
+                "c_pf": 5.0,
+                "gnd_diode": True,
+                "notes": "FT pins (FT_f, FT_h, FT_fh, FT_sh, FT_a; Table 14). Table 17: VIN on FT_xxx pins "
+                         "VSS - 0.3 to min(min(VDD, VDDA, VDDUSB, VDDIO2) + 4.0, 6.0) V, so 6.0 V when powered "
+                         "at 2 V or more and 4.0 V unpowered; 6.0 V is used. Table 18: positive injection "
+                         "(VIN > VDDIO) is not possible on FT and TT pins, so no diode to VDD; negative "
+                         "injection -5 mA max. Above 4 V the internal pull-up/down must be off. CIO 5 pF. "
+                         "Table 55: HBM 2000 V (class 2) for packages without SMPS, and for every pin but "
+                         "VFBSMPS on those with it; CDM 500 V. Only the pins listed are in the table; the "
+                         "others stay generic.",
+            },
+            {
+                "pins": {"25": "NRST"},
+                "kind": "hv-input",
+                "abs_min_v": -0.3, "abs_max_v": 4.0,
+                "c_pf": 5.0,
+                "gnd_diode": True,
+                "notes": "RST pin: Table 17 'any other pins' VSS - 0.3 to 4.0 V; Table 18 lists NRST with "
+                         "the FT/TT pins (no positive injection, -5 mA negative).",
+            },
+        ],
+    },
+    "ICE40UP5K": {
+        "manufacturer": "Lattice Semiconductor",
+        "datasheet": "https://www.latticesemi.com/view_document?document_id=51968",
+        "revision": "FPGA-DS-02008-2.4, February 2025",
+        "package": "SG48 (QFN-48)",
+        "groups": [{
+            "pins": {"12": "IOB_22a", "13": "IOB_24a", "18": "IOB_31b", "19": "IOB_29b"},
+            "kind": "cmos",
+            "abs_min_v": -0.5, "abs_max_v": 3.6,
+            "c_pf": 6.0,
+            "notes": "Table 4.1: I/O tri-state voltage applied -0.5 to 3.60 V (an absolute limit, not "
+                     "VCCIO-relative). Table 4.5 note 4: input pins are clamped to VCCIO and GND by a diode. "
+                     "C1 I/O capacitance 6 pF. Section 4.8 gives no ESD rating ('contact Lattice'), so "
+                     "there is no HBM figure and no charge ratio. Only the pins listed are in the table; "
+                     "every bank I/O has the same structure (the RGB and IRLED pins differ).",
+        }],
+    },
     "TPS2116": {
         "manufacturer": "Texas Instruments",
         "datasheet": "https://www.ti.com/lit/ds/symlink/tps2116.pdf",

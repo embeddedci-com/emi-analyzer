@@ -28,6 +28,10 @@ The KiCad plugin is versioned and released separately; see
   rule.param=value` sets a rule parameter as a run setting (for example
   `esd-protection.edge_mm=0` to discharge into every connector), `--level`, `--polarity` and
   `--what-if` set the ESD run, and `--params` passes any other run parameter as JSON.
+- ESD simulation: IC pin entries for the STM32H563 (LQFP144 FT, FT_a and NRST pins: no diode
+  to VDD, 6.0 V or 4.0 V, HBM 2 kV) and the iCE40UP5K (SG48 bank I/O: diodes to VCCIO and GND,
+  3.6 V, no published ESD rating). A known pin past its absolute maximum with no ESD rating stays
+  `unrated` and now says why in `rating_basis`.
 - MCP (experimental): the `decoupling` tool can return the supply impedance |Z| at an IC's
   supply pins, at the frequencies the agent asks for (`impedance_hz`) or on a default log grid
   (`impedance`), as laid out and with each recommended change applied. It is the same lumped
