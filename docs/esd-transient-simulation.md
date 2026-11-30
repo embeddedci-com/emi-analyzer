@@ -458,6 +458,30 @@ Unknown parts, and pins of a known part the table does not list, stay generic, a
 `ic.pin_model` says so. A run can add its own entries with the `pin_models` parameter, keyed by
 reference or part value: `{"LM5050": {"kind": "hv-input", "abs_max_v": 75, "pins": ["3"]}}`.
 
+### What-if variants
+
+A run can ask for up to six extra variants with the `what_if` parameter, to compare a part swap
+or a resistor value on the board's own geometry without editing the layout:
+
+```json
+{"what_if": [
+  {"clamp": "ESD8004", "series_ohm": 2.2, "lines": ["/USB/*"]},
+  {"series_ohm": 0, "label": "no resistor"}
+]}
+```
+
+- `clamp`: another part from the clamp datasheet table, in the same place as the board's clamp.
+  On a line with no clamp it goes where the reference clamp goes, at the connector.
+- `series_ohm`: a resistor before the IC pin. It replaces a resistor already after the clamp, in
+  its place; otherwise it sits at the pin, at the end of the routed path.
+- `lines`: net names or globs; default every line. `label`: what the variant is called.
+
+Each becomes a variant `what_if_N` beside "As laid out", with the same margins and charge
+ratio, and the result lists the run's what-ifs under `what_if`. On the BenchPod v4 digital
+board's USB-C D+/D- (TPD4E05U06, 4.7 ohm R241-R244 to a TS3USB221) the variants reproduce a
+hand-built sweep of the same circuit: 0 ohm 0.98x / 1.91x HBM charge at 4 / 8 kV, ESD8004
+0.58x / 0.97x, ESD8004 + 2.2 ohm 0.28x / 0.47x, 4.7 ohm 0.38x / 0.74x.
+
 A pin with no supply diode has an on-die ESD structure no datasheet publishes. It is bracketed
 by simulating every circuit twice: with the structure not conducting, which gives the voltage
 the board's own protection holds the pin to, and with a clamp to ground from the absolute

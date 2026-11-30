@@ -482,3 +482,33 @@ def test_magjack_pads_are_listed_not_simulated():
     assert "/TXP" not in {l.net for l in found}
     assert skipped == [{"net": "/TXP", "connector": {"ref": "J7", "pad": "1"}, "reason": skipped[0]["reason"]}]
     assert "chip side" in skipped[0]["reason"]
+
+
+# ---- what-if variants ------------------------------------------------------------------------
+
+from emi_worker.transient import simulate  # noqa: E402
+
+
+def test_what_if_entries_parse_with_labels_and_line_globs():
+    out = simulate.what_ifs_from([{"clamp": "esd8004", "series_ohm": "2.2", "lines": ["/USB/*"]},
+                                  {"series_ohm": 0, "label": "no resistor"}])
+    assert [w.id for w in out] == ["what_if_1", "what_if_2"]
+    assert out[0].clamp.part == "ESD8004" and out[0].series_ohm == 2.2
+    assert out[0].label == "What if: ESD8004 + 2.2 ohm before the IC"
+    assert out[0].applies("/USB/USB_D+") and not out[0].applies("/CAN_H")
+    assert out[1].label == "no resistor" and out[1].applies("/anything")
+    assert simulate.what_ifs_from(None) == []
+
+
+@pytest.mark.parametrize("raw, message", [
+    ({"clamp": "ESD8004"}, "must be a list"),
+    ([{}], "give a clamp, a series_ohm or both"),
+    ([{"clamp": "NOT-A-PART"}], "not in the clamp datasheet table"),
+    ([{"series_ohm": -1}], "0 to"),
+    ([{"series_ohm": "ten"}], "must be a number"),
+    ([{"series_ohm": 1, "lines": "/USB"}], "lines must be a list"),
+    ([{"series_ohm": 1}] * 7, "at most 6"),
+])
+def test_bad_what_if_entries_are_refused_in_words(raw, message):
+    with pytest.raises(ValueError, match=message):
+        simulate.what_ifs_from(raw)
