@@ -120,7 +120,8 @@ function StandardCard({ std }: { std: Standard }) {
 }
 
 export function EmiLimitsPage() {
-  const base = useEmiBase()
+  // Some splat hosts resolve the layout to this page instead of the mount.
+  const base = useEmiBase().replace(/\/limits$/, '')
   const radiated = STANDARDS.filter((s) => s.scan === 'radiated')
   const conducted = STANDARDS.filter((s) => s.scan === 'conducted')
   // One worked example of the band-edge rule, taken from the live table rather than typed.
@@ -130,7 +131,7 @@ export function EmiLimitsPage() {
     <Container size="md" py="xl">
       <Stack gap="lg">
         <Stack gap={4}>
-          <Title order={2}>Emission limits</Title>
+          <Title order={1} size="h2">Emission limits</Title>
           <Text c="dimmed">
             The published limits this tool reads results against. Every number below comes from
             the same file the analyzer uses, so there is no version of this page that can

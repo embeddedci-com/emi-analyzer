@@ -182,7 +182,8 @@ export interface EmiLimitationsPageProps {
 }
 
 export function EmiLimitationsPage({ deployment = 'hosted', host }: EmiLimitationsPageProps = {}) {
-  const base = useEmiBase()
+  // Some splat hosts resolve the layout to this page instead of the mount.
+  const base = useEmiBase().replace(/\/limitations$/, '')
   const hosted: Limitation = { ...resolveHostCopy(host).privacy, kind: 'privacy' }
   const limitations = LIMITATIONS.map((l) =>
     l === PRIVACY_PLACEHOLDER ? (deployment === 'local' ? LOCAL_PRIVACY : hosted) : l,
