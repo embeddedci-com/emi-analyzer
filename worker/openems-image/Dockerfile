@@ -24,7 +24,7 @@ ARG OPENEMS_REF=f73bf97906a38ef1693f59f311ce13cc1b531474
 
 # The same Debian as the worker's own base stage (worker/Dockerfile), because the worker
 # installs its Python and tools on top of this image. test_openems_image checks the two match.
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS os
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS os
 
 ENV DEBIAN_FRONTEND=noninteractive
 

@@ -39,7 +39,7 @@ ARG OPENEMS_IMAGE=ghcr.io/embeddedci-com/emi-openems:f73bf97906a3-d8d7b18d@sha25
 # Pinned by digest so a rebuild of an old tag gets the Debian it was tested on. The tag stays
 # in the reference for readers; Dependabot bumps the digest. openems-image/Dockerfile uses the
 # same one, so every OPENEMS_SOURCE gets the same Debian.
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS os-apt
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS os-apt
 FROM os-apt AS os-none
 # Debian, openEMS's runtime libraries and openEMS in /usr/local. BuildKit fetches it only
 # when OPENEMS_SOURCE=build asks for this stage.
