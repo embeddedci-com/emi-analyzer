@@ -63,7 +63,7 @@ jobs:
             ref="refs/tags/$tag"
           else
             version="$INPUT_VERSION"
-            [ -n "$version" ] || version="0.0.0-dev.${GITHUB_RUN_NUMBER}"
+            [ -n "$version" ] || version="0.0.0-${GITHUB_RUN_NUMBER}"   # numeric: the Windows .msi takes no "dev."
             ref="$GITHUB_REF"
           fi
           {
@@ -172,7 +172,8 @@ jobs:
           cp "desktop/src-tauri/binaries/emi-local-${TARGET}${{ matrix.ext }}" \
              "out/emi-local-${VERSION}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}"
           bundle="desktop/src-tauri/target/${TARGET}/release/bundle"
-          find "$bundle" -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \
+          # Tauri leaves the linuxdeploy tools it downloads in this folder; they are AppImages too.
+          find "$bundle" -type f ! -name 'linuxdeploy*' \( -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \
                -o -name '*.deb' -o -name '*.AppImage' -o -name '*.rpm' \) -print0 |
             while IFS= read -r -d '' f; do
               name=$(basename "$f"); cp "$f" "out/${name// /.}"
